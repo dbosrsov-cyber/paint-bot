@@ -1087,6 +1087,20 @@ def apply_vita_island_rename() -> None:
     meteor_save_to_github()
 
 
+def apply_nepriyatnyy_island_rename() -> None:
+    """Разовое: переименование острова ㅤ𝐍𝐞𝐩𝐫𝐢𝐲𝐚𝐭𝐧𝐲𝐲🥀 (tid 7595084617)."""
+    tag = "nepriyatnyy_island_rename_2026-11-30"
+    if meteor_credits.get(tag):
+        return
+    meteor_credits[tag] = True
+    isl = islands_state.get("-1002304715333|7595084617")
+    if isl is not None and isl.get("name") != "Остров Неприятностей":
+        isl["name"] = "Остров Неприятностей"
+        islands_save_to_github()
+        logline("island Неприятный renamed -> Остров Неприятностей")
+    meteor_save_to_github()
+
+
 def apply_pm_lena_marker_shift_2026_11_23() -> None:
     """Разовый сдвиг (2026-11-23): метка ПМ на 2 км южнее, @Lenusik666 на 6 км севернее —
     на карте перекрывали друг друга (были в ~0.2 км друг от друга)."""
@@ -3756,7 +3770,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-11-27-1509"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-11-30-2226"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -9879,6 +9893,7 @@ def main() -> None:
     apply_max_dasha_island()
     apply_remove_ice_marker()
     apply_vita_island_rename()
+    apply_nepriyatnyy_island_rename()
     apply_pm_lena_marker_shift_2026_11_23()
     apply_tatev_coowner()
     apply_andrey_island_rename()
