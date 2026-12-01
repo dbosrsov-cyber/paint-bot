@@ -3770,7 +3770,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-11-30-2226"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-01-1139"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -5034,6 +5034,14 @@ loadMembers();
 </script></body></html>"""
 
 
+# /callsum2 — тот же интерфейс вызова участников, но рассылка уходит в «Песочницу»
+CALLSUM2_CHAT = GEO2_CHAT_ID  # «Песочница»
+CALLSUM2_HTML_PAGE = (CALLSUM_HTML_PAGE
+                      .replace("«Другое измерение»", "«Песочница»")
+                      .replace("/callsumlist", "/callsumlist2")
+                      .replace("/callsumsend", "/callsumsend2"))
+
+
 class AppHandler(BaseHTTPRequestHandler):
     """HTTP-часть сервиса: / — проверка живости, /app — холст, /canvas — PNG, /save — приём рисунка."""
 
@@ -5114,19 +5122,21 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             tg_delete_message(chat_id, msg_id)
             self._json_response(200, {"chat": chat_id, "mid": msg_id, "deleted": True})
-        elif url.path == "/callsum":
+        elif url.path in ("/callsum", "/callsum2"):
             # служебный (ключ): страница вызова участников — галочки + текст в чат
             if params.get("key", [""])[0] != TGINFO_KEY:
                 self._respond(403, b"forbidden")
                 return
-            self._respond(200, CALLSUM_HTML_PAGE.encode("utf-8"),
+            page = CALLSUM_HTML_PAGE if url.path == "/callsum" else CALLSUM2_HTML_PAGE
+            self._respond(200, page.encode("utf-8"),
                           "text/html; charset=utf-8", nocache=True)
-        elif url.path == "/callsumlist":
-            # служебный (ключ): участники чата для страницы /callsum
+        elif url.path in ("/callsumlist", "/callsumlist2"):
+            # служебный (ключ): участники чата для страницы /callsum (или /callsum2)
             if params.get("key", [""])[0] != TGINFO_KEY:
                 self._json_response(403, {"error": "forbidden"})
                 return
-            self._json_response(200, {"members": _callsum_members(CALLSUM_CHAT)})
+            cid = CALLSUM_CHAT if url.path == "/callsumlist" else CALLSUM2_CHAT
+            self._json_response(200, {"members": _callsum_members(cid)})
         elif url.path == "/callsumavatar":
             # служебный (ключ): аватар участника (Bot API, кэш в памяти)
             if params.get("key", [""])[0] != TGINFO_KEY:
@@ -5929,9 +5939,9 @@ class AppHandler(BaseHTTPRequestHandler):
             self._respond(404, b"not found")
 
     def do_POST(self):
-        # рассылка /callsum — страница в браузере, initData нет: своя проверка ключа
-        if urlparse(self.path).path == "/callsumsend":
-            self._handle_callsum_send_post()
+        # рассылка /callsum, /callsum2 — страница в браузере, initData нет: своя проверка ключа
+        if urlparse(self.path).path in ("/callsumsend", "/callsumsend2"):
+            self._handle_callsum_send_post(urlparse(self.path).path)
             return
         init_data = self.headers.get("X-TG-Init-Data", "")
         # каждое действие — только из Telegram: проверяем подпись WebApp (initData)
@@ -6395,8 +6405,9 @@ class AppHandler(BaseHTTPRequestHandler):
                                   "lat": ship["lat"], "lon": ship["lon"],
                                   "wood_got": wood_picked, "wood": wood_total})
 
-    def _handle_callsum_send_post(self) -> None:
-        """/callsum: одно сообщение в чат — упоминания выбранных участников + текст."""
+    def _handle_callsum_send_post(self, path: str = "/callsumsend") -> None:
+        """/callsum, /callsum2: одно сообщение в чат — упоминания выбранных участников + текст."""
+        chat_id = CALLSUM_CHAT if path == "/callsumsend" else CALLSUM2_CHAT
         try:
             length = int(self.headers.get("Content-Length", 0))
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
@@ -6414,7 +6425,7 @@ class AppHandler(BaseHTTPRequestHandler):
         if not text:
             self._json_response(400, {"error": "пустой текст"})
             return
-        members = {m["tid"]: m for m in _callsum_members(CALLSUM_CHAT)}
+        members = {m["tid"]: m for m in _callsum_members(chat_id)}
         chosen = []
         for t in tids:
             if t in members:
@@ -6424,8 +6435,8 @@ class AppHandler(BaseHTTPRequestHandler):
             self._json_response(400, {"error": "выбранные участники не найдены"})
             return
         msg = "📢 " + " ".join(chosen) + "\n\n" + text
-        mid = tg_send_message_id(CALLSUM_CHAT, msg, html_mode=True)
-        logline(f"callsum send: упомянуто {len(chosen)}, mid={mid}")
+        mid = tg_send_message_id(chat_id, msg, html_mode=True)
+        logline(f"callsum send {path}: упомянуто {len(chosen)}, mid={mid}")
         if mid:
             self._json_response(200, {"ok": True, "mid": mid})
         else:
@@ -8694,6 +8705,17 @@ async def cmd_callsum(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         "одно сообщение в чат, где все отмеченные получат упоминание.")
 
 
+async def cmd_callsum2(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/callsum2 — то же, но рассылка с упоминаниями идёт в «Песочницу»."""
+    if str(update.effective_user.id) not in CALLSUM_ADMINS:
+        return
+    await update.message.reply_text(
+        "📝 Страница вызова участников Песочницы (ссылка с секретным ключом — только для тебя):\n"
+        f"{APP_URL}/callsum2?key={TGINFO_KEY}\n\n"
+        "Отметь галочками участников, напиши текст — бот отправит одно сообщение "
+        "в «Песочницу», где все отмеченные получат упоминание.")
+
+
 async def cmd_klad(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """/klad — квест «Поиск клада»: загадка, доступные подсказки, тепло/холодно."""
     if not chat_allowed(update.effective_chat):
@@ -9927,6 +9949,7 @@ def main() -> None:
     app.add_handler(CommandHandler("stats", _pm_dm_notice(cmd_stats, "stats")))
     app.add_handler(CommandHandler("klad", _pm_dm_notice(cmd_klad, "klad")))
     app.add_handler(CommandHandler("callsum", _pm_dm_notice(cmd_callsum, "callsum")))
+    app.add_handler(CommandHandler("callsum2", _pm_dm_notice(cmd_callsum2, "callsum2")))
     app.add_handler(CommandHandler("helpsum", _pm_dm_notice(cmd_help, "helpsum")))
     app.add_handler(CommandHandler("myid", _pm_dm_notice(cmd_myid, "myid")))
     # служебный переключатель зеркала чата: срабатывает строго в ЛС владельца,
