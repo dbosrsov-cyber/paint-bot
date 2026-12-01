@@ -1,0 +1,15 @@
+name: once-callsum2
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: probe callsum2
+        run: |
+          echo "=== PAGE ==="
+          curl -s --max-time 60 "https://paint-bot.onrender.com/callsum2?key=sumai-tginfo-2026" | grep -o 'Песочница' | head -3
+          echo "=== LIST ==="
+          curl -s --max-time 60 "https://paint-bot.onrender.com/callsumlist2?key=sumai-tginfo-2026" | head -c 600
+          echo ""
+          echo "=== DONE ==="
