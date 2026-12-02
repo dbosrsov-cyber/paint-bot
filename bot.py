@@ -3770,7 +3770,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-02-1326"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-02-1405"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -9503,6 +9503,8 @@ gifts_state = {}   # gid -> {chat, to_tid, to_name, to_uname, market, kind, code
                    #        file_id, expiry_ts, status, delivered_ts, used_ts,
                    #        created_ts, from_tid, from_name, card_mid}
 gift_pending = {}  # uid -> {"step": "to"|"market"|"code"|"expiry", ...} (только в памяти)
+dm_flow_hint = {}  # uid -> ts последнего вопроса флоу (gift/market_addr) — для
+                   # подсказки при обрыве флоу (рестарт): тишина недопустима
 GIFT_STATUS_LABEL = {
     "pending":   "📦 Ожидает получения кода",
     "delivered": "📨 Код выдан",
@@ -9629,6 +9631,7 @@ async def cmd_gift(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text("Участников «Другого измерения» не нашлось 🤷")
         return
     gift_pending[user.id] = {"step": "to", "members": members}
+    dm_flow_hint[user.id] = time.time()
     lines = "\n".join(f"{i + 1}. {m['name']}"
                       + (f" (@{m['uname']})" if m.get("uname") else "")
                       for i, m in enumerate(members))
@@ -9661,6 +9664,7 @@ async def _gift_step(update: Update, context: ContextTypes.DEFAULT_TYPE, pend: d
         await msg.reply_text("Оформление подарка отменено.")
         return
     step = pend["step"]
+    dm_flow_hint[user.id] = time.time()   # активность в флоу — подсказка при обрыве не нужна
     if step == "to":
         text = (msg.text or "").strip()
         if text == "0":
@@ -9741,6 +9745,7 @@ async def _gift_step(update: Update, context: ContextTypes.DEFAULT_TYPE, pend: d
         gifts_state[gid] = g
     gifts_save_to_github()
     gift_pending.pop(user.id, None)
+    dm_flow_hint.pop(user.id, None)
     logline(f"gift created: для {g['to_name']} ({g['market']}) от uid={user.id}")
     await msg.reply_text(
         f"🎁 Готово! Карточка подарка для <b>{html.escape(pend['to_name'])}</b> опубликована "
@@ -10068,6 +10073,7 @@ async def on_market_addr_add(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
     user = query.from_user
     market_addr_pending[user.id] = {"chat": chat_id, "step": "wb", "wb": ""}
+    dm_flow_hint[user.id] = time.time()
     await query.message.reply_text(
         "🛒 <b>Адреса для совместных заказов</b>\n\n"
         "Пришли адрес пункта выдачи <b>Wildberries</b> одним сообщением "
@@ -10124,12 +10130,22 @@ async def on_anon_dm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     # WB/OZON: двухшаговый ввод адресов (кнопка в меню /startsum) — важнее прочего
     pend = market_addr_pending.get(user.id)
     if pend is not None:
-        await _market_addr_step(update, context, pend)
+        try:
+            dm_flow_hint[user.id] = time.time()
+            await _market_addr_step(update, context, pend)
+        except Exception as e:
+            print(f"[paint_bot] market_addr step error uid={user.id}: {e!r}", flush=True)
+            await msg.reply_text("⚠️ Сбой при вводе адресов. Попробуй ещё раз.")
         return
     # анонимный подарок: флоу /gift (выбор получателя → маркет → код → срок)
     gp = gift_pending.get(user.id)
     if gp is not None:
-        await _gift_step(update, context, gp)
+        try:
+            await _gift_step(update, context, gp)
+        except Exception as e:
+            print(f"[paint_bot] gift step error uid={user.id}: {e!r}", flush=True)
+            await msg.reply_text("⚠️ Сбой при оформлении подарка. Попробуй ещё раз "
+                                 "или начни заново: /gift")
         return
     if user.id in anon_mode:
         # любое сообщение в ЛС — активность: таймер авто-выключения сбрасывается
@@ -10143,6 +10159,14 @@ async def on_anon_dm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             await on_text(update, context)
             return
     if user.id not in anon_mode:
+        # обрыв флоу (рестарт сервера стёр pending) не должен выглядеть как игнор:
+        # если недавно задавались вопросы флоу — подсказываем, как начать заново
+        hint_ts = dm_flow_hint.pop(user.id, None)
+        if hint_ts and time.time() - hint_ts < 7200:
+            await msg.reply_text(
+                "Похоже, оформление прервалось (рестарт или долгий перерыв) 🙈\n"
+                "Начни заново: /gift (анонимный подарок) или кнопка «🛒 WB/OZON» "
+                "в меню /startsum (адреса).")
         return
     if anon_blocked:
         await msg.reply_text("Режим заблокирован Администратором Чата")
