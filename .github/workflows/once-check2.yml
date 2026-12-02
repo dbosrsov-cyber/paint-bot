@@ -6,8 +6,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          for u in "data" "api/data" "geo2data" "state" "geo2"; do
-            printf "%s -> " "$u"
-            curl -s -o /dev/null -w "%{http_code} %{size_download}
-" --max-time 60 "https://paint-bot.onrender.com/$u?cb=$RANDOM"
-          done
+          echo "=== GEODATA STATUS ==="
+          curl -s -o /tmp/gd.json -w "%{http_code} %{size_download}
+" --max-time 60 "https://paint-bot.onrender.com/geodata?chat=-1004400745434&user=Sumai&cb=$RANDOM"
+          head -c 500 /tmp/gd.json
+          echo ""
+          echo "=== GEO2MAP ==="
+          curl -s -o /dev/null -w "%{http_code} %{size_download}
+" --max-time 60 "https://paint-bot.onrender.com/geo2map?cb=$RANDOM"
+          echo "=== GEOLOGS ==="
+          curl -s --max-time 60 "https://paint-bot.onrender.com/geologs?cb=$RANDOM"
