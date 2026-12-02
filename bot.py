@@ -2649,7 +2649,16 @@ def submarine_load_from_github() -> None:
     if not loaded:
         return
     submarine_state.update({int(cid): s for cid, s in loaded.get("submarines", {}).items()})
-    gifts_state.update(loaded.get("gifts", {}))
+    # санация: записи без координат полёта не являются подарками кита (посторонние
+    # данные убивали /geodata KeyError) — выкидываем сразу и навсегда
+    raw_gifts = loaded.get("gifts", {})
+    dropped = [gid for gid, g in raw_gifts.items()
+               if not isinstance(g, dict) or "from_lat" not in g or "to_lat" not in g]
+    for gid in dropped:
+        del raw_gifts[gid]
+    gifts_state.update(raw_gifts)
+    if dropped:
+        print(f"[paint_bot] submarine: отброшено битых записей подарков: {len(dropped)}", flush=True)
     print(f"[paint_bot] submarine: лодок {len(submarine_state)}, подарков {len(gifts_state)}", flush=True)
 
 
@@ -3770,7 +3779,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-02-1545"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-02-2110"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -5654,8 +5663,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 # ---------- Подарки с подводной лодки ----------
                 gifts_out = []
                 for gid, gift in list(gifts_state.items()):
-                    if gift["chat"] != chat_id:
-                        continue
+                    if gift.get("chat") != chat_id or "from_lat" not in gift:
+                        continue  # посторонняя/битая запись — не ломаем карту
                     glat, glon, garrived = gift_progress(gift)
                     if garrived and not gift["arrived"]:
                         gift["arrived"] = True
@@ -8119,6 +8128,8 @@ def find_user_id(text: str, entities, fallback_user=None) -> int | None:
 
 def parse_ch(text: str) -> str | None:
     """Выделить вариант из сообщения формата ch1234. None — если формат другой."""
+    if not text:
+        return None  # сообщение без текста (медиа, стикер) — не вариант
     t = text.strip().lower()
     if t.startswith("ch") and t[2:].isdigit():
         return t[2:]
@@ -10287,12 +10298,14 @@ async def announce_geo2_release_job(context) -> None:
     context.job.schedule_removal()
 
 
-def geo_sweep_job(context=None) -> None:
+async def geo_sweep_job(context=None) -> None:
     """Фоновый прогон «ленивого» осмотра активных чатов: прибытия писем/подарков/какашек,
     перелёты самолёта, замена неявившегося капитана — уведомления уходят по расписанию,
     а не пачкой при входе первого игрока. Идём по тому же коду /geodata по localhost
     (viewer пустой — никаких tid-меток не ставится, только чат-уровень событий).
-    context — обязательный аргумент job_queue; не используется."""
+    context — обязательный аргумент job_queue; не используется.
+    ВАЖНО: колбэк job_queue должен быть async — иначе каждый запуск падает
+    'NoneType' object can't be awaited."""
     port = int(os.environ.get("PORT", "10000"))
     chats = set(geo_state.keys())
     for st in (letters_state, poops_state, gifts_state, islands_state,
