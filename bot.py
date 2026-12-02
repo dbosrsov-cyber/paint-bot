@@ -3770,7 +3770,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-02-1430"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-02-1505"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -9507,10 +9507,8 @@ giftcodes_state = {}   # gid -> {chat, to_tid, to_name, to_uname, market, kind, 
 gift_pending = {}  # uid -> {"step": "to"|"market"|"code"|"expiry", ...} (только в памяти)
 dm_flow_hint = {}  # uid -> ts последнего вопроса флоу (gift/market_addr) — для
                    # подсказки при обрыве флоу (рестарт): тишина недопустима
-# ВРЕМЕННО (тесты): подарки идут в Песочницу, /gift — только владельцу.
-# После тестов: GIFT_CHAT = ANON_GROUP_ID, ограничение по владельцу убрать.
-GIFT_CHAT = GEO2_CHAT_ID
-GIFT_CHAT_LABEL = "Песочница"
+GIFT_CHAT = ANON_GROUP_ID
+GIFT_CHAT_LABEL = "Другое измерение"
 GIFT_OWNER_UID = 8668538137
 GIFT_STATUS_LABEL = {
     "pending":   "📦 Ожидает получения кода",
@@ -9639,9 +9637,6 @@ async def cmd_gift(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text("Анонимные подарки оформляются в личке с ботом 🙂")
         return
     user = update.effective_user
-    if user.id != GIFT_OWNER_UID:  # ВРЕМЕННО: тесты — только владелец
-        await update.message.reply_text("🎁 Анонимные подарки сейчас на тесте — доступно только владельцу.")
-        return
     if not anon_is_member(user.id):
         await update.message.reply_text(
             "У вас нет доступа к командам Бота. Прекратите его использование")
