@@ -5,4 +5,8 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - run: curl -s "https://paint-bot.onrender.com/geologs?cb=$RANDOM" | tail -60
+      - run: |
+          curl -s "https://paint-bot.onrender.com/geologs?cb=$RANDOM" > out.txt
+          wc -l out.txt
+          head -5 out.txt
+          grep -iE "build|submarine|gift|klad|error|traceback" out.txt | head -40
