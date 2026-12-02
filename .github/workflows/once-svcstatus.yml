@@ -1,0 +1,13 @@
+name: once-svcstatus
+on:
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RENDER_KEY: ${{ secrets.RENDER_API_KEY }}
+        run: |
+          curl -s -H "Authorization: Bearer $RENDER_KEY" "https://api.render.com/v1/services?limit=20" | python3 -c "import json,sys; [print(s['service']['name'], '| suspended:', s['service'].get('suspended'), '| updatedAt:', s['service'].get('updatedAt')) for s in json.load(sys.stdin)]"
+          echo "=== последние события/деплои ==="
+          curl -s -H "Authorization: Bearer $RENDER_KEY" "https://api.render.com/v1/services/srv-d21n7qo5pdvs73d0btj0/deploys?limit=3" | python3 -m json.tool | head -60
