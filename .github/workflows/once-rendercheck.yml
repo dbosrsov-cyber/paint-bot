@@ -1,0 +1,11 @@
+name: once-rendercheck
+on:
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -s -H "Authorization: Bearer $RENDER_KEY" -H "Accept: application/json" "https://api.render.com/v1/services?limit=20" | python3 -c "import json,sys; [print(s['service']['name'], s['service'].get('updatedAt'), s['service'].get('serviceDetails',{}).get('url')) for s in json.load(sys.stdin)]"
+    env:
+      RENDER_KEY: ${{ secrets.RENDER_API_KEY }}
