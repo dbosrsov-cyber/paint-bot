@@ -3770,7 +3770,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-02-1411"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-02-1430"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -9496,10 +9496,12 @@ def mirror_all_load_from_github() -> None:
 
 # ---------- Анонимные подарки WB/OZON: реестр, карточки в чате, статусы ----------
 # Отправитель неизвестен чату — только боту. Код/QR получатель забирает в ЛС с ботом.
-# Публично: карточка в чате + сводка /gifts. Лично: /gifts в ЛС — свои отправленные/полученные.
-GIFTS_FILE = "gifts.json"
-gifts_lock = threading.Lock()
-gifts_state = {}   # gid -> {chat, to_tid, to_name, to_uname, market, kind, code_text,
+# ПУБЛИЧНО: карточка в чате + сводка /gifts. Лично: /gifts в ЛС — свои отправленные/полученные.
+# ВАЖНО: gifts.json занят подсистемой «подарки Аполло» (полёты между метками) —
+# наш реестр живёт в ОТДЕЛЬНОМ файле giftcodes.json.
+GIFTS_FILE = "giftcodes.json"
+giftcodes_lock = threading.Lock()
+giftcodes_state = {}   # gid -> {chat, to_tid, to_name, to_uname, market, kind, code_text,
                    #        file_id, expiry_ts, status, delivered_ts, used_ts,
                    #        created_ts, from_tid, from_name, card_mid}
 gift_pending = {}  # uid -> {"step": "to"|"market"|"code"|"expiry", ...} (только в памяти)
@@ -9519,15 +9521,15 @@ GIFT_STATUS_LABEL = {
 GIFT_MARKET = {"wb": ("🟣", "Wildberries"), "ozon": ("🔵", "OZON")}
 
 
-def gifts_save_to_github() -> None:
-    _save_json_to_github(GIFTS_FILE, gifts_state, gifts_lock, "gifts")
+def giftcodes_save_to_github() -> None:
+    _save_json_to_github(GIFTS_FILE, giftcodes_state, giftcodes_lock, "gifts")
 
 
-def gifts_load_from_github() -> None:
+def giftcodes_load_from_github() -> None:
     loaded = _load_json_from_github(GIFTS_FILE, "gifts")
     if loaded:
-        with gifts_lock:
-            gifts_state.update(loaded)
+        with giftcodes_lock:
+            giftcodes_state.update(loaded)
 
 
 def _gift_date(ts) -> str:
@@ -9578,6 +9580,16 @@ def _gift_notify_sender(g: dict, what: str) -> None:
                     f"🎁 Твой анонимный подарок для {g.get('to_name') or g['to_tid']}: {what}")
 
 
+def _gift_report(g: dict, what: str) -> None:
+    """Событие подарка: отправителю (если это не владелец) + ВСЕГДА владельцу — личный контроль."""
+    if str(g.get("from_tid")) != str(GIFT_OWNER_UID):
+        _gift_notify_sender(g, what)
+    _, market = GIFT_MARKET.get(g.get("market"), ("", str(g.get("market") or "")))
+    tg_send_message(GIFT_OWNER_UID,
+                    f"🎁 {what}\nотправитель: {g.get('from_name')} (uid {g.get('from_tid')}), "
+                    f"для: {g.get('to_name')} ({market})")
+
+
 def _gift_update_card(g: dict) -> None:
     """Отредактировать карточку в чате под текущий статус (синхронно)."""
     tg_edit_message(int(g["chat"]), int(g.get("card_mid") or 0),
@@ -9602,12 +9614,12 @@ def tg_send_message_kb(chat_id: int, text: str, gid: str):
         return None
 
 
-async def gifts_sweep_job(context) -> None:
+async def giftcodes_sweep_job(context) -> None:
     """Раз в час: коды с истёкшим сроком переходят в «просрочен», отправитель извещается."""
     now = time.time()
     expired = []
-    with gifts_lock:
-        for gid, g in gifts_state.items():
+    with giftcodes_lock:
+        for gid, g in giftcodes_state.items():
             if (g.get("expiry_ts") and g.get("status") in ("pending", "delivered")
                     and now > g["expiry_ts"]):
                 g["status"] = "dead"
@@ -9615,10 +9627,10 @@ async def gifts_sweep_job(context) -> None:
                 expired.append(g)
     for g in expired:
         _gift_update_card(g)
-        _gift_notify_sender(g, "срок действия кода истёк 🕑")
+        _gift_report(g, "срок действия кода истёк 🕑")
         logline(f"gift expired: для {g.get('to_name')} ({g.get('market')})")
     if expired:
-        gifts_save_to_github()
+        giftcodes_save_to_github()
 
 
 async def cmd_gift(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -9749,9 +9761,10 @@ async def _gift_step(update: Update, context: ContextTypes.DEFAULT_TYPE, pend: d
          "card_mid": None}
     card_mid = tg_send_message_kb(GIFT_CHAT, _gift_card_text(g), gid)
     g["card_mid"] = card_mid
-    with gifts_lock:
-        gifts_state[gid] = g
-    gifts_save_to_github()
+    with giftcodes_lock:
+        giftcodes_state[gid] = g
+    giftcodes_save_to_github()
+    _gift_report(g, "создан 🆕")
     gift_pending.pop(user.id, None)
     dm_flow_hint.pop(user.id, None)
     logline(f"gift created: для {g['to_name']} ({g['market']}) от uid={user.id}")
@@ -9768,8 +9781,8 @@ async def on_gift_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         _, action, gid = query.data.split(":", 2)
     except ValueError:
         return
-    with gifts_lock:
-        g = gifts_state.get(gid)
+    with giftcodes_lock:
+        g = giftcodes_state.get(gid)
     if g is None:
         await query.answer("Этот подарок не найден 🤷", show_alert=True)
         return
@@ -9796,11 +9809,11 @@ async def on_gift_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         g["status"] = "delivered"
         g["delivered_ts"] = time.time()
-        with gifts_lock:
-            gifts_state[gid] = g
-        gifts_save_to_github()
+        with giftcodes_lock:
+            giftcodes_state[gid] = g
+        giftcodes_save_to_github()
         _gift_update_card(g)
-        _gift_notify_sender(g, "код получен получателем 📨")
+        _gift_report(g, "код получен получателем 📨")
         logline(f"gift delivered: {gid} -> {g['to_name']}")
         return
     if g.get("status") in ("used", "dead"):
@@ -9809,18 +9822,18 @@ async def on_gift_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if action == "used":
         g["status"] = "used"
         g["used_ts"] = time.time()
-        _gift_notify_sender(g, "подарок использован ✅ Спасибо за заботу!")
+        _gift_report(g, "подарок использован ✅ Спасибо за заботу!")
         logline(f"gift used: {gid} ({g['to_name']})")
     elif action == "dead":
         g["status"] = "dead"
         g["dead_reason"] = "declined"
-        _gift_notify_sender(g, "получатель сообщил, что код не актуален ❌")
+        _gift_report(g, "получатель сообщил, что код не актуален ❌")
         logline(f"gift dead: {gid} ({g['to_name']})")
     else:
         return
-    with gifts_lock:
-        gifts_state[gid] = g
-    gifts_save_to_github()
+    with giftcodes_lock:
+        giftcodes_state[gid] = g
+    giftcodes_save_to_github()
     _gift_update_card(g)
     await query.message.reply_text("Зафиксировал. Спасибо!")
 
@@ -9831,8 +9844,8 @@ async def cmd_gifts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     chat = update.effective_chat
     if chat.type == "private":
         uid = str(update.effective_user.id)
-        with gifts_lock:
-            mine = list(gifts_state.values())
+        with giftcodes_lock:
+            mine = list(giftcodes_state.values())
         sent = [g for g in mine if str(g.get("from_tid")) == uid]
         recv = [g for g in mine if str(g.get("to_tid")) == uid]
 
@@ -9856,8 +9869,9 @@ async def cmd_gifts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not chat_allowed(chat):
         return
     chat_id = chat.id
-    with gifts_lock:
-        all_g = [g for g in gifts_state.values() if int(g.get("chat") or 0) == chat_id]
+    with giftcodes_lock:
+        all_g = [g for g in giftcodes_state.values()
+                 if int(g.get("chat") or 0) == chat_id and g.get("status") in GIFT_STATUS_LABEL]
     if not all_g:
         await update.message.reply_text(
             "🎁 Анонимных подарков пока нет. Отправить: /gift в личке с ботом.")
@@ -10326,7 +10340,7 @@ def main() -> None:
     market_load_from_github()
     tgids_load_from_github()
     market_addr_load_from_github()
-    gifts_load_from_github()
+    giftcodes_load_from_github()
     apply_marker_bindings()
     apply_tid_bindings()
     apply_remove_tid_dup_markers()
@@ -10438,7 +10452,7 @@ def main() -> None:
     # анонимный режим: авто-выключение после 5 минут без сообщений в ЛС
     app.job_queue.run_repeating(anon_idle_sweep_job, interval=60.0, first=30.0)
     # подарки: просрочка кодов по сроку действия
-    app.job_queue.run_repeating(gifts_sweep_job, interval=3600.0, first=120.0)
+    app.job_queue.run_repeating(giftcodes_sweep_job, interval=3600.0, first=120.0)
     # вулканы: фоновый спавн + уведомление в чат при появлении
     app.job_queue.run_repeating(volcano_spawn_job, interval=60.0, first=10.0)
     # метеориты: фоновое падение + уведомление в чат
