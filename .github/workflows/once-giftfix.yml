@@ -1,0 +1,12 @@
+name: once-giftfix
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: probe geologs
+        run: |
+          echo "=== GELOGS ==="
+          curl -s --max-time 60 "https://paint-bot.onrender.com/geologs?cb=2213410"
+          echo "=== DONE ==="
