@@ -1,0 +1,8 @@
+name: once-check
+on:
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -s "https://paint-bot.onrender.com/geologs?cb=$RANDOM" | tail -60
