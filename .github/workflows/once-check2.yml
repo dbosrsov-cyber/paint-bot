@@ -1,0 +1,16 @@
+name: once-check2
+on:
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "=== GEOLOGS ==="
+          curl -s --max-time 60 "https://paint-bot.onrender.com/geologs?cb=$RANDOM"
+          echo ""
+          echo "=== DATA HEAD ==="
+          curl -s --max-time 60 "https://paint-bot.onrender.com/data?chat=-1004400745434&cb=$RANDOM" | head -c 800
+          echo ""
+          echo "=== DATA STATUS ==="
+          curl -s -o /dev/null -w "%{http_code} %{size_download}" --max-time 60 "https://paint-bot.onrender.com/data?chat=-1004400745434&cb=$RANDOM"
