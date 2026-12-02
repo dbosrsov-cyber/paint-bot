@@ -8,10 +8,7 @@ jobs:
       - env:
           RENDER_KEY: ${{ secrets.RENDER_API_KEY }}
         run: |
-          curl -s -H "Authorization: Bearer $RENDER_KEY" "https://api.render.com/v1/services?limit=20" > /tmp/svc.json
-          python3 -c "import json; s=json.load(open('/tmp/svc.json'))[0]['service']; print(s['id'], s['name'], s.get('updatedAt'), s.get('serviceDetails',{}).get('plan'))" 
-          SID=$(python3 -c "import json; print(json.load(open('/tmp/svc.json'))[0]['service']['id'])")
-          echo "=== DEPLOYS ==="
-          curl -s -H "Authorization: Bearer $RENDER_KEY" "https://api.render.com/v1/services/$SID/deploys?limit=5" | python3 -c "import json,sys; [print(d.get('commit',{}).get('message','')[:60], '|', d.get('status'), '|', d.get('finishedAt')) for d in json.load(sys.stdin)]"
+          echo "=== DEPLOYS RAW ==="
+          curl -s -H "Authorization: Bearer $RENDER_KEY" "https://api.render.com/v1/services/srv-dbf0b88ae00c73ebcd2g/deploys?limit=5" | python3 -m json.tool | head -80
           echo "=== EVENTS ==="
-          curl -s -H "Authorization: Bearer $RENDER_KEY" "https://api.render.com/v1/services/$SID/events?limit=10&status=failed" | head -c 1500
+          curl -s -H "Authorization: Bearer $RENDER_KEY" "https://api.render.com/v1/services/srv-dbf0b88ae00c73ebcd2g/events?limit=10" | python3 -m json.tool | head -80
