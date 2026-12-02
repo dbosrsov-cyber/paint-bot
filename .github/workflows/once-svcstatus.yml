@@ -8,8 +8,7 @@ jobs:
       - env:
           RENDER_KEY: ${{ secrets.RENDER_API_KEY }}
         run: |
-          curl -s -H "Authorization: Bearer $RENDER_KEY" "https://api.render.com/v1/services/srv-dbf0b88ae00c73ebcd2g/deploys?limit=1" | python3 -c "import json,sys; d=json.load(sys.stdin)[0]['deploy']; print('deploy:', d['status'], d.get('finishedAt'))"
-          echo "=== GEODATA ==="
-          curl -s -o /tmp/gd.json -w "%{http_code} %{size_download}
-" --max-time 90 "https://paint-bot.onrender.com/geodata?chat=-1004400745434&user=Sumai&cb=$RANDOM"
-          head -c 300 /tmp/gd.json
+          echo "=== DEPLOY STATUS ==="
+          curl -s -H "Authorization: Bearer $RENDER_KEY" "https://api.render.com/v1/services/srv-dbf0b88ae00c73ebcd2g/deploys?limit=1" | python3 -c "import json,sys; d=json.load(sys.stdin)[0]['deploy']; print(d['status'], d.get('finishedAt'))"
+          echo "=== LOGS TAIL ==="
+          curl -s -N --max-time 25 -H "Authorization: Bearer $RENDER_KEY" -H "Accept: text/event-stream" "https://api.render.com/v1/services/srv-dbf0b88ae00c73ebcd2g/logs" | tail -c 3000
