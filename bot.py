@@ -3770,7 +3770,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-01-1139"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-02-1326"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -9494,6 +9494,398 @@ def mirror_all_load_from_github() -> None:
     print(f"[paint_bot] mirror_all: {'ON' if mirror_all_enabled['on'] else 'OFF'}", flush=True)
 
 
+# ---------- Анонимные подарки WB/OZON: реестр, карточки в чате, статусы ----------
+# Отправитель неизвестен чату — только боту. Код/QR получатель забирает в ЛС с ботом.
+# Публично: карточка в чате + сводка /gifts. Лично: /gifts в ЛС — свои отправленные/полученные.
+GIFTS_FILE = "gifts.json"
+gifts_lock = threading.Lock()
+gifts_state = {}   # gid -> {chat, to_tid, to_name, to_uname, market, kind, code_text,
+                   #        file_id, expiry_ts, status, delivered_ts, used_ts,
+                   #        created_ts, from_tid, from_name, card_mid}
+gift_pending = {}  # uid -> {"step": "to"|"market"|"code"|"expiry", ...} (только в памяти)
+GIFT_STATUS_LABEL = {
+    "pending":   "📦 Ожидает получения кода",
+    "delivered": "📨 Код выдан",
+    "used":      "✅ Использован",
+    "dead":      "❌ Не актуален",
+}
+GIFT_MARKET = {"wb": ("🟣", "Wildberries"), "ozon": ("🔵", "OZON")}
+
+
+def gifts_save_to_github() -> None:
+    _save_json_to_github(GIFTS_FILE, gifts_state, gifts_lock, "gifts")
+
+
+def gifts_load_from_github() -> None:
+    loaded = _load_json_from_github(GIFTS_FILE, "gifts")
+    if loaded:
+        with gifts_lock:
+            gifts_state.update(loaded)
+
+
+def _gift_date(ts) -> str:
+    return datetime.datetime.fromtimestamp(ts, MSK_TZ).strftime("%d.%m")
+
+
+def tg_edit_message(chat_id: int, msg_id: int, text: str, html_mode: bool = False) -> None:
+    """Отредактировать сообщение напрямую через Bot API (для синхронных джоб)."""
+    if not msg_id:
+        return
+    try:
+        payload = {"chat_id": chat_id, "message_id": msg_id, "text": text}
+        if html_mode:
+            payload["parse_mode"] = "HTML"
+        req = urllib.request.Request(
+            f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(req, timeout=15).read()
+    except Exception as e:
+        print(f"[paint_bot] edit_message не ушёл {chat_id}/{msg_id}: {e!r}", flush=True)
+
+
+def _gift_card_text(g: dict) -> str:
+    """Текст карточки подарка для чата (HTML, отправитель не раскрывается)."""
+    emoji, market = GIFT_MARKET.get(g.get("market"), ("🎁", "подарок"))
+    who = tg_mention(g["to_tid"], html.escape(str(g.get("to_name") or g["to_tid"])))
+    status = GIFT_STATUS_LABEL.get(g.get("status"), g.get("status", "?"))
+    note = ""
+    if g.get("expiry_ts") and g.get("status") in ("pending", "delivered"):
+        note = f"\n⏳ Срок до <b>{_gift_date(g['expiry_ts'])}</b>"
+    if g.get("status") == "dead" and g.get("dead_reason") == "expired":
+        note = "\n⏰ Срок действия истёк"
+    return (f"🎁 <b>Анонимный подарок</b> — {who}\n"
+            f"{emoji} {market}{note}\n"
+            f"Статус: {status}")
+
+
+def _gift_dm_kb(gid: str):
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("✅ Использовал", callback_data=f"gift:used:{gid}"),
+        InlineKeyboardButton("❌ Код не актуален", callback_data=f"gift:dead:{gid}")]])
+
+
+def _gift_notify_sender(g: dict, what: str) -> None:
+    """Уведомление отправителю в ЛС (синхронно). Анонимность в чате не затрагивается."""
+    tg_send_message(int(g["from_tid"]),
+                    f"🎁 Твой анонимный подарок для {g.get('to_name') or g['to_tid']}: {what}")
+
+
+def _gift_update_card(g: dict) -> None:
+    """Отредактировать карточку в чате под текущий статус (синхронно)."""
+    tg_edit_message(int(g["chat"]), int(g.get("card_mid") or 0),
+                    _gift_card_text(g), html_mode=True)
+
+
+def tg_send_message_kb(chat_id: int, text: str, gid: str):
+    """Отправить карточку подарка с кнопкой «получить код» и вернуть message_id."""
+    try:
+        payload = {"chat_id": chat_id, "text": text, "parse_mode": "HTML",
+                   "reply_markup": {"inline_keyboard": [[
+                       {"text": "📩 Получить код в ЛС",
+                        "callback_data": f"gift:get:{gid}"}]]}}
+        req = urllib.request.Request(
+            f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        resp = json.loads(urllib.request.urlopen(req, timeout=15).read())
+        return resp.get("result", {}).get("message_id")
+    except Exception as e:
+        print(f"[paint_bot] gift card не ушла: {e!r}", flush=True)
+        return None
+
+
+async def gifts_sweep_job(context) -> None:
+    """Раз в час: коды с истёкшим сроком переходят в «просрочен», отправитель извещается."""
+    now = time.time()
+    expired = []
+    with gifts_lock:
+        for gid, g in gifts_state.items():
+            if (g.get("expiry_ts") and g.get("status") in ("pending", "delivered")
+                    and now > g["expiry_ts"]):
+                g["status"] = "dead"
+                g["dead_reason"] = "expired"
+                expired.append(g)
+    for g in expired:
+        _gift_update_card(g)
+        _gift_notify_sender(g, "срок действия кода истёк 🕑")
+        logline(f"gift expired: для {g.get('to_name')} ({g.get('market')})")
+    if expired:
+        gifts_save_to_github()
+
+
+async def cmd_gift(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/gift (только ЛС): анонимный подарок — выбор получателя, маркета, кода, срока."""
+    if update.effective_chat.type != "private":
+        await update.message.reply_text("Анонимные подарки оформляются в личке с ботом 🙂")
+        return
+    user = update.effective_user
+    if not anon_is_member(user.id):
+        await update.message.reply_text(
+            "У вас нет доступа к командам Бота. Прекратите его использование")
+        return
+    members = _callsum_members(ANON_GROUP_ID)[:40]
+    if not members:
+        await update.message.reply_text("Участников «Другого измерения» не нашлось 🤷")
+        return
+    gift_pending[user.id] = {"step": "to", "members": members}
+    lines = "\n".join(f"{i + 1}. {m['name']}"
+                      + (f" (@{m['uname']})" if m.get("uname") else "")
+                      for i, m in enumerate(members))
+    await update.message.reply_text(
+        "🎁 <b>Анонимный подарок</b> — для «Другого измерения»\n\n"
+        "Кому адресован подарок? Пришли <b>номер</b> из списка "
+        "(или «0» — отмена):\n\n" + lines, parse_mode="HTML")
+
+
+def _gift_resolve_member(members: list, text: str):
+    """Номер из списка или @username → member dict."""
+    if text.isdigit():
+        i = int(text)
+        if 1 <= i <= len(members):
+            return members[i - 1]
+        return None
+    un = text.lstrip("@").lower()
+    for m in members:
+        if (m.get("uname") or "").lower() == un:
+            return m
+    return None
+
+
+async def _gift_step(update: Update, context: ContextTypes.DEFAULT_TYPE, pend: dict) -> None:
+    """Шаги флоу /gift: to → market → code → expiry."""
+    msg = update.effective_message
+    user = update.effective_user
+    if msg.text and msg.text.strip().startswith("/"):
+        gift_pending.pop(user.id, None)
+        await msg.reply_text("Оформление подарка отменено.")
+        return
+    step = pend["step"]
+    if step == "to":
+        text = (msg.text or "").strip()
+        if text == "0":
+            gift_pending.pop(user.id, None)
+            await msg.reply_text("Отменено.")
+            return
+        m = _gift_resolve_member(pend["members"], text)
+        if m is None:
+            await msg.reply_text("Не нашёл такого номера/ника — попробуй ещё раз "
+                                 "(или «0» — отмена).")
+            return
+        pend.update({"step": "market", "to_tid": m["tid"], "to_name": m["name"],
+                     "to_uname": m.get("uname") or ""})
+        await msg.reply_text(
+            f"Получатель: <b>{html.escape(m['name'])}</b>\n\nКакой маркет? Ответь «wb» "
+            "(Wildberries) или «ozon» (OZON):", parse_mode="HTML")
+        return
+    if step == "market":
+        t = (msg.text or "").strip().lower()
+        market = "wb" if t in ("wb", "wildberries", "вб", "1") else \
+                 "ozon" if t in ("ozon", "озон", "2") else None
+        if market is None:
+            await msg.reply_text("Ответь «wb» или «ozon» 🙂")
+            return
+        pend["step"] = "code"
+        pend["market"] = market
+        await msg.reply_text(
+            "Пришли <b>код получения текстом</b> или <b>фото QR-кода</b> одним сообщением:",
+            parse_mode="HTML")
+        return
+    if step == "code":
+        if msg.text and msg.text.strip():
+            pend["kind"] = "text"
+            pend["code_text"] = msg.text.strip()[:500]
+        elif msg.photo:
+            pend["kind"] = "photo"
+            pend["file_id"] = msg.photo[-1].file_id
+        else:
+            await msg.reply_text("Текстом или фото, пожалуйста 🙂")
+            return
+        pend["step"] = "expiry"
+        await msg.reply_text(
+            "Когда истекает код? Пришли <b>дату</b> (ДД.ММ, напр. 04.12) или <b>число часов</b> "
+            "(напр. 48). «-» — без срока:", parse_mode="HTML")
+        return
+    # step == "expiry"
+    t = (msg.text or "").strip().lower()
+    expiry_ts = None
+    if t not in ("-", "нет", "без срока"):
+        m = re.match(r"^(\d{1,2})\.(\d{1,2})$", t)
+        if m:
+            day, mon = int(m.group(1)), int(m.group(2))
+            try:
+                now_dt = datetime.datetime.now(MSK_TZ)
+                dt = now_dt.replace(month=mon, day=day, hour=23, minute=59,
+                                    second=59, microsecond=0)
+                if dt <= now_dt:
+                    dt = dt.replace(year=now_dt.year + 1)
+                expiry_ts = dt.timestamp()
+            except ValueError:
+                expiry_ts = None
+        elif t.rstrip("чh").isdigit():
+            expiry_ts = time.time() + int(t.rstrip("чh")) * 3600
+        if expiry_ts is None:
+            await msg.reply_text("Не разобрал срок — пришли дату (ДД.ММ), часы (48) или «-».")
+            return
+    gid = f"g{int(time.time())}{random.randint(100, 999)}"
+    g = {"chat": ANON_GROUP_ID, "to_tid": pend["to_tid"], "to_name": pend["to_name"],
+         "to_uname": pend.get("to_uname") or "", "market": pend["market"],
+         "kind": pend["kind"], "code_text": pend.get("code_text", ""),
+         "file_id": pend.get("file_id", ""), "expiry_ts": expiry_ts, "status": "pending",
+         "delivered_ts": None, "used_ts": None, "created_ts": time.time(),
+         "from_tid": str(user.id), "from_name": user.full_name or str(user.id),
+         "card_mid": None}
+    card_mid = tg_send_message_kb(ANON_GROUP_ID, _gift_card_text(g), gid)
+    g["card_mid"] = card_mid
+    with gifts_lock:
+        gifts_state[gid] = g
+    gifts_save_to_github()
+    gift_pending.pop(user.id, None)
+    logline(f"gift created: для {g['to_name']} ({g['market']}) от uid={user.id}")
+    await msg.reply_text(
+        f"🎁 Готово! Карточка подарка для <b>{html.escape(pend['to_name'])}</b> опубликована "
+        "в чате. Смены статуса буду присылать сюда.", parse_mode="HTML")
+
+
+async def on_gift_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Кнопки подарков: получить код (из чата), использован/не актуален (из ЛС)."""
+    query = update.callback_query
+    await query.answer()
+    try:
+        _, action, gid = query.data.split(":", 2)
+    except ValueError:
+        return
+    with gifts_lock:
+        g = gifts_state.get(gid)
+    if g is None:
+        await query.answer("Этот подарок не найден 🤷", show_alert=True)
+        return
+    user = query.from_user
+    if str(user.id) != str(g["to_tid"]):
+        await query.answer("Этот подарок адресован другому участнику 🙈", show_alert=True)
+        return
+    if action == "get":
+        try:
+            if g.get("kind") == "photo" and g.get("file_id"):
+                await context.bot.send_photo(user.id, photo=g["file_id"])
+            else:
+                await context.bot.send_message(
+                    user.id,
+                    "🎁 <b>Твой анонимный подарок — код получения:</b>\n"
+                    f"<code>{html.escape(str(g.get('code_text') or ''))}</code>",
+                    parse_mode="HTML")
+            await context.bot.send_message(
+                user.id, "После получения заказа отметь статус:",
+                reply_markup=_gift_dm_kb(gid))
+        except Exception:
+            await query.answer("Сначала открой бота в личке и нажми /start",
+                               show_alert=True)
+            return
+        g["status"] = "delivered"
+        g["delivered_ts"] = time.time()
+        with gifts_lock:
+            gifts_state[gid] = g
+        gifts_save_to_github()
+        _gift_update_card(g)
+        _gift_notify_sender(g, "код получен получателем 📨")
+        logline(f"gift delivered: {gid} -> {g['to_name']}")
+        return
+    if g.get("status") in ("used", "dead"):
+        await query.answer("Статус уже зафиксирован ранее.", show_alert=True)
+        return
+    if action == "used":
+        g["status"] = "used"
+        g["used_ts"] = time.time()
+        _gift_notify_sender(g, "подарок использован ✅ Спасибо за заботу!")
+        logline(f"gift used: {gid} ({g['to_name']})")
+    elif action == "dead":
+        g["status"] = "dead"
+        g["dead_reason"] = "declined"
+        _gift_notify_sender(g, "получатель сообщил, что код не актуален ❌")
+        logline(f"gift dead: {gid} ({g['to_name']})")
+    else:
+        return
+    with gifts_lock:
+        gifts_state[gid] = g
+    gifts_save_to_github()
+    _gift_update_card(g)
+    await query.message.reply_text("Зафиксировал. Спасибо!")
+
+
+async def cmd_gifts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/gifts — в чате: публичная сводка по статусам (без отправителей);
+    в ЛС: мои отправленные и полученные."""
+    chat = update.effective_chat
+    if chat.type == "private":
+        uid = str(update.effective_user.id)
+        with gifts_lock:
+            mine = list(gifts_state.values())
+        sent = [g for g in mine if str(g.get("from_tid")) == uid]
+        recv = [g for g in mine if str(g.get("to_tid")) == uid]
+
+        def row(g, who_label):
+            emoji, market = GIFT_MARKET.get(g.get("market"), ("🎁", ""))
+            exp = f", срок до {_gift_date(g['expiry_ts'])}" if g.get("expiry_ts") else ""
+            return (f"• {emoji} {who_label}: {GIFT_STATUS_LABEL.get(g['status'], '?')}"
+                    f" ({_gift_date(g['created_ts'])}{exp})")
+
+        lines = ["🎁 <b>Мои анонимные подарки</b>", "",
+                 "<b>Отправленные мной:</b>"]
+        sent_rows = [row(g, f"для {g.get('to_name')}") for g in
+                     sorted(sent, key=lambda x: -x["created_ts"])[:20]]
+        lines += sent_rows if sent_rows else ["—"]
+        lines += ["", "<b>Полученные мной:</b>"]
+        got_rows = [row(g, "от анонима") for g in
+                    sorted(recv, key=lambda x: -x["created_ts"])[:20]]
+        lines += got_rows if got_rows else ["—"]
+        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+        return
+    if not chat_allowed(chat):
+        return
+    chat_id = chat.id
+    with gifts_lock:
+        all_g = [g for g in gifts_state.values() if int(g.get("chat") or 0) == chat_id]
+    if not all_g:
+        await update.message.reply_text(
+            "🎁 Анонимных подарков пока нет. Отправить: /gift в личке с ботом.")
+        return
+    blocks = [("pending", "📦 Ожидают получения кода"),
+              ("delivered", "📨 Коды выданы, ждут использования"),
+              ("used", "✅ Использованы"),
+              ("dead", "❌ Не актуальны / просрочены")]
+    lines = [f"🎁 <b>Реестр анонимных подарков</b> ({len(all_g)})",
+             "<i>отправители не раскрываются; выдача кода — в ЛС с ботом</i>", ""]
+    for status, title in blocks:
+        gs = sorted([g for g in all_g if g.get("status") == status],
+                    key=lambda x: x["created_ts"])
+        if not gs:
+            continue
+        lines.append(f"{title} ({len(gs)})")
+        for g in gs:
+            who = tg_mention(g["to_tid"], html.escape(str(g.get("to_name") or g["to_tid"])))
+            emoji, market = GIFT_MARKET.get(g.get("market"), ("🎁", ""))
+            extra = ""
+            if status == "delivered" and g.get("delivered_ts"):
+                extra = f", выдан {_gift_date(g['delivered_ts'])}"
+            if g.get("expiry_ts") and status in ("pending", "delivered"):
+                extra += f" ⚠️ срок до {_gift_date(g['expiry_ts'])}"
+            if status == "dead" and g.get("dead_reason") == "expired":
+                extra = " (просрочен)"
+            elif status == "dead":
+                extra = " (код не подошёл)"
+            if status == "used" and g.get("used_ts"):
+                extra = f", {_gift_date(g['used_ts'])}"
+            lines.append(f"• {who} — {emoji} {market}{extra}")
+        lines.append("")
+    delivered = len([g for g in all_g if g.get("delivered_ts")])
+    used = len([g for g in all_g if g.get("status") == "used"])
+    lines.append(f"Итого: {len(all_g)} подарков • кодов выдано: {delivered} • "
+                 f"использовано: {used}")
+    lines.append("Отправить анонимный подарок: /gift в ЛС с ботом")
+    await update.message.reply_text("\n".join(lines), parse_mode="HTML",
+                                    disable_web_page_preview=True)
+
+
 # ---------- Адреса WB/OZON: каждый участник группы хранит до двух адресов ----------
 # Ввод: кнопка «Добавить/обновить» под списком в ЛС → бот просит адреса двумя
 # сообщениями (сначала WB, потом OZON). Выдача: кнопка «WB/OZON» в меню /startsum —
@@ -9734,6 +10126,11 @@ async def on_anon_dm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     if pend is not None:
         await _market_addr_step(update, context, pend)
         return
+    # анонимный подарок: флоу /gift (выбор получателя → маркет → код → срок)
+    gp = gift_pending.get(user.id)
+    if gp is not None:
+        await _gift_step(update, context, gp)
+        return
     if user.id in anon_mode:
         # любое сообщение в ЛС — активность: таймер авто-выключения сбрасывается
         anon_since[user.id] = time.time()
@@ -9897,6 +10294,7 @@ def main() -> None:
     market_load_from_github()
     tgids_load_from_github()
     market_addr_load_from_github()
+    gifts_load_from_github()
     apply_marker_bindings()
     apply_tid_bindings()
     apply_remove_tid_dup_markers()
@@ -9957,11 +10355,14 @@ def main() -> None:
     app.add_handler(CommandHandler(["mirrorALL", "mirrorall"], cmd_mirror_all))
     app.add_handler(CommandHandler("geo2", _pm_dm_notice(cmd_geo2, "geo2")))
     app.add_handler(CommandHandler("marketdel", _pm_dm_notice(cmd_marketdel, "marketdel")))
+    app.add_handler(CommandHandler("gift", _pm_dm_notice(cmd_gift, "gift")))
+    app.add_handler(CommandHandler("gifts", _pm_dm_notice(cmd_gifts, "gifts")))
     app.add_handler(CommandHandler("delpointgeo", _pm_dm_notice(cmd_delpointgeo, "delpointgeo")))
     # вход/выход участников «Другого измерения» — список /callsum всегда актуален
     app.add_handler(ChatMemberHandler(on_chat_member, ChatMemberHandler.CHAT_MEMBER))
     app.add_handler(CallbackQueryHandler(on_game_menu, pattern="^game:"))
     app.add_handler(CallbackQueryHandler(on_market_addr_add, pattern="^maddr:add:"))
+    app.add_handler(CallbackQueryHandler(on_gift_callback, pattern="^gift:"))
     app.add_handler(CallbackQueryHandler(on_saga_action, pattern="^saga:"))
     app.add_handler(CallbackQueryHandler(on_challenge_button, pattern="^duel:"))
     app.add_handler(CallbackQueryHandler(on_paint_wait, pattern="^paint_wait$"))
@@ -10004,6 +10405,8 @@ def main() -> None:
     app.job_queue.run_daily(callsum_refresh_job, time=datetime.time(23, 59, tzinfo=MSK_TZ))
     # анонимный режим: авто-выключение после 5 минут без сообщений в ЛС
     app.job_queue.run_repeating(anon_idle_sweep_job, interval=60.0, first=30.0)
+    # подарки: просрочка кодов по сроку действия
+    app.job_queue.run_repeating(gifts_sweep_job, interval=3600.0, first=120.0)
     # вулканы: фоновый спавн + уведомление в чат при появлении
     app.job_queue.run_repeating(volcano_spawn_job, interval=60.0, first=10.0)
     # метеориты: фоновое падение + уведомление в чат
