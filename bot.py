@@ -3770,7 +3770,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-02-1405"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-02-1411"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -9505,6 +9505,11 @@ gifts_state = {}   # gid -> {chat, to_tid, to_name, to_uname, market, kind, code
 gift_pending = {}  # uid -> {"step": "to"|"market"|"code"|"expiry", ...} (только в памяти)
 dm_flow_hint = {}  # uid -> ts последнего вопроса флоу (gift/market_addr) — для
                    # подсказки при обрыве флоу (рестарт): тишина недопустима
+# ВРЕМЕННО (тесты): подарки идут в Песочницу, /gift — только владельцу.
+# После тестов: GIFT_CHAT = ANON_GROUP_ID, ограничение по владельцу убрать.
+GIFT_CHAT = GEO2_CHAT_ID
+GIFT_CHAT_LABEL = "Песочница"
+GIFT_OWNER_UID = 8668538137
 GIFT_STATUS_LABEL = {
     "pending":   "📦 Ожидает получения кода",
     "delivered": "📨 Код выдан",
@@ -9622,13 +9627,16 @@ async def cmd_gift(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text("Анонимные подарки оформляются в личке с ботом 🙂")
         return
     user = update.effective_user
+    if user.id != GIFT_OWNER_UID:  # ВРЕМЕННО: тесты — только владелец
+        await update.message.reply_text("🎁 Анонимные подарки сейчас на тесте — доступно только владельцу.")
+        return
     if not anon_is_member(user.id):
         await update.message.reply_text(
             "У вас нет доступа к командам Бота. Прекратите его использование")
         return
-    members = _callsum_members(ANON_GROUP_ID)[:40]
+    members = _callsum_members(GIFT_CHAT)[:40]
     if not members:
-        await update.message.reply_text("Участников «Другого измерения» не нашлось 🤷")
+        await update.message.reply_text(f"Участников «{GIFT_CHAT_LABEL}» не нашлось 🤷")
         return
     gift_pending[user.id] = {"step": "to", "members": members}
     dm_flow_hint[user.id] = time.time()
@@ -9636,7 +9644,7 @@ async def cmd_gift(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                       + (f" (@{m['uname']})" if m.get("uname") else "")
                       for i, m in enumerate(members))
     await update.message.reply_text(
-        "🎁 <b>Анонимный подарок</b> — для «Другого измерения»\n\n"
+        f"🎁 <b>Анонимный подарок</b> — для «{GIFT_CHAT_LABEL}»\n\n"
         "Кому адресован подарок? Пришли <b>номер</b> из списка "
         "(или «0» — отмена):\n\n" + lines, parse_mode="HTML")
 
@@ -9732,14 +9740,14 @@ async def _gift_step(update: Update, context: ContextTypes.DEFAULT_TYPE, pend: d
             await msg.reply_text("Не разобрал срок — пришли дату (ДД.ММ), часы (48) или «-».")
             return
     gid = f"g{int(time.time())}{random.randint(100, 999)}"
-    g = {"chat": ANON_GROUP_ID, "to_tid": pend["to_tid"], "to_name": pend["to_name"],
+    g = {"chat": GIFT_CHAT, "to_tid": pend["to_tid"], "to_name": pend["to_name"],
          "to_uname": pend.get("to_uname") or "", "market": pend["market"],
          "kind": pend["kind"], "code_text": pend.get("code_text", ""),
          "file_id": pend.get("file_id", ""), "expiry_ts": expiry_ts, "status": "pending",
          "delivered_ts": None, "used_ts": None, "created_ts": time.time(),
          "from_tid": str(user.id), "from_name": user.full_name or str(user.id),
          "card_mid": None}
-    card_mid = tg_send_message_kb(ANON_GROUP_ID, _gift_card_text(g), gid)
+    card_mid = tg_send_message_kb(GIFT_CHAT, _gift_card_text(g), gid)
     g["card_mid"] = card_mid
     with gifts_lock:
         gifts_state[gid] = g
