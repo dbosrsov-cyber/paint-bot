@@ -3779,7 +3779,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-02-2110"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-03-1600"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -9315,7 +9315,11 @@ def bc_load_from_github() -> None:
 
 
 def anon_is_member(user_id: int) -> bool:
-    """Участник (или админ) группы «Другое измерение»? Кэш на 10 минут."""
+    """Участник (или админ) группы «Другое измерение»? Кэш на 10 минут.
+    Исключение: ПМ — доступ анонимника сохраняется даже без членства в группе
+    (личное разрешение владельца)."""
+    if user_id == PM_TGID:
+        return True
     now = time.time()
     hit = anon_member_cache.get(user_id)
     if hit and now - hit[0] < ANON_MEMBER_CACHE_SEC:
