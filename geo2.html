@@ -1579,13 +1579,14 @@
         } else if (s.repair_ready) {
           html += ' <button onclick="shipRepair()" style="background:#e67e22;">🔧 Ремонт (2ч)</button>';
         } else {
-          html += ' — плывёт к твоему острову';
+          html += ' — направь его к своему острову: «🧭 Отправить» ниже';
         }
       } else if (s.in_duel) {
         html += '<br>⚔️ абордаж идёт — бой в отдельном окне!';
-      } else {
+      }
+      if (!s.in_duel && !s.repairing) {
         html += '<br><button onclick="shipNavStart()">🧭 Отправить</button>';
-        if (s.boarding) {
+        if (!s.lev_broken && s.boarding) {
           html += ' <button onclick="shipBoard()" style="background:#c0392b;">⚔️ Абордаж!</button>';
         }
       }
@@ -1635,11 +1636,11 @@
   const LEV_BLK = [['bow', '⚓ Нос'], ['sail', '⛵ Паруса'], ['side', '🛡 Борт'], ['stern', '🌀 Корма']];
   const LEV_TGT = [['eye', '👁 Глаз'], ['gills', '🫧 Жабры'], ['mouth', '👄 Пасть'], ['tail', '🌀 Хвост']];
   function levIcon() {
-    // в 2 раза меньше Галеона (28px) — аккуратный босс, не закрывает карту
+    // как у Галеонов: 56px — заметен, но не закрывает карту
     return L.divIcon({
-      html: '<div class="mk mk-pulse" style="font-size:23px;line-height:1;filter:drop-shadow(0 1px 3px rgba(0,0,0,.5))">🐙</div>',
+      html: '<div class="mk mk-pulse" style="font-size:46px;line-height:1;filter:drop-shadow(0 2px 4px rgba(0,0,0,.5))">🐙</div>',
       className: 'emoji-marker',
-      iconSize: [28, 28], iconAnchor: [14, 14], popupAnchor: [0, -14],
+      iconSize: [56, 56], iconAnchor: [28, 28], popupAnchor: [0, -26],
     });
   }
   function renderLeviathan(lv) {
@@ -1680,7 +1681,8 @@
         + 'построй его на верфи своего острова (Действия острова → ⛵).</div>';
     } else if (lv.ship_broken) {
       html += '<div style="margin:14px 0;font-size:14px;line-height:1.6;">💀 Корабль выведен из боя — '
-        + 'плывёт к твоему острову. У берега будет кнопка «🔧 Ремонт» (2 часа).</div>';
+        + 'направь его к своему острову сам (кнопка «🧭 Отправить» у корабля). '
+        + 'У берега будет «🔧 Ремонт» (2 часа).</div>';
     } else {
       const far = lv.ship_dist == null || lv.ship_dist > 500;
       html += '<div style="margin:10px 0 4px;font-size:14px;">Твой Галеон: <b>' + Math.max(0, lv.ship_hp)
