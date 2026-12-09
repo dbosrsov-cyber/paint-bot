@@ -3779,7 +3779,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-10-0119"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-10-0124"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -6077,7 +6077,7 @@ class AppHandler(BaseHTTPRequestHandler):
                         "/islandbuild", "/islandpoop", "/islanddel", "/islandrock",
                         "/islandstorm", "/islandkick",
                         "/shipbuild", "/shipnav", "/shipboard", "/shipready", "/shippick",
-                        "/shipduelseen"):
+                        "/shipduelseen", "/levact"):
             self._handle_island_post(url)
             return
         if url.path in ("/marketcapture", "/marketexchange"):
