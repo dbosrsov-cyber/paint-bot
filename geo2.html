@@ -1647,7 +1647,9 @@
     const mk = L.marker([lv.lat, lv.lon], {icon: levIcon()}).addTo(map);
     mk.bindPopup('<b>Левиафан</b> 🐙<br>HP: <b>' + lv.hp + '/' + lv.max_hp + '</b>'
       + (lv.raged ? ' • 🤬 В ЯРОСТИ' : '')
-      + '<br><button onclick="openLevBattle()" style="background:#c0392b;">⚔️ Бой!</button>');
+      + (lv.ship_dist != null && lv.ship_dist <= 500
+        ? '<br><button onclick="openLevBattle()" style="background:#c0392b;">⚔️ Бой!</button>'
+        : '<br><small>Подплыви на Галеоне ближе 500 км — тогда откроется бой.</small>'));
     levMarker = mk;
   }
   window.openLevBattle = () => {
@@ -1686,6 +1688,10 @@
         + '<div style="height:100%;width:' + shipBar + '%;background:#2e86c1;"></div></div>';
       if (lv.in_duel) {
         html += '<div style="margin:12px 0;font-size:14px;">⚔️ Сначала закончи абордаж — потом к Левиафану.</div>';
+      } else if (lv.ship_dist != null && lv.ship_dist > 500) {
+        html += '<div style="margin:12px 0;font-size:14px;line-height:1.6;">🧭 До Левиафана <b>'
+          + Math.round(lv.ship_dist) + ' км</b> — подплыви на Галеоне ближе '
+          + '500 км, и откроется бой.</div>';
       } else if (lv.cooldown_left > 0) {
         html += '<div style="margin:12px 0;font-size:14px;">⏳ Корабль перезаряжается: '
           + fmtHMS(lv.cooldown_left) + '</div>';
