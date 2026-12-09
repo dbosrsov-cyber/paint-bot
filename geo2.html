@@ -1682,38 +1682,42 @@
       html += '<div style="margin:14px 0;font-size:14px;line-height:1.6;">💀 Корабль выведен из боя — '
         + 'плывёт к твоему острову. У берега будет кнопка «🔧 Ремонт» (2 часа).</div>';
     } else {
+      const far = lv.ship_dist == null || lv.ship_dist > 500;
       html += '<div style="margin:10px 0 4px;font-size:14px;">Твой Галеон: <b>' + Math.max(0, lv.ship_hp)
-        + '/' + lv.ship_max_hp + ' HP</b></div>'
+        + '/' + lv.ship_max_hp + ' HP</b>'
+        + (lv.ship_dist != null ? ' • до цели ' + Math.round(lv.ship_dist) + ' км' : '') + '</div>'
         + '<div style="height:10px;border-radius:5px;background:rgba(120,120,120,.3);overflow:hidden;">'
         + '<div style="height:100%;width:' + shipBar + '%;background:#2e86c1;"></div></div>';
       if (lv.in_duel) {
         html += '<div style="margin:12px 0;font-size:14px;">⚔️ Сначала закончи абордаж — потом к Левиафану.</div>';
-      } else if (lv.ship_dist != null && lv.ship_dist > 500) {
-        html += '<div style="margin:12px 0;font-size:14px;line-height:1.6;">🧭 До Левиафана <b>'
-          + Math.round(lv.ship_dist) + ' км</b> — подплыви на Галеоне ближе '
-          + '500 км, и откроется бой.</div>';
       } else if (lv.cooldown_left > 0) {
         html += '<div style="margin:12px 0;font-size:14px;">⏳ Корабль перезаряжается: '
           + fmtHMS(lv.cooldown_left) + '</div>';
-      } else {
-        html += '<div style="margin:14px 0 6px;font-size:14px;"><b>🛡 Блоки (выбери 2):</b></div><div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;">';
-        LEV_BLK.forEach(function(z) {
-          const on = (lv.blocks || []).indexOf(z[0]) >= 0;
-          html += '<button onclick="levAct(\'blk\', \'' + z[0] + '\')" style="' + (on ? 'background:#2e86c1;' : '') + '">'
-            + (on ? '✅ ' : '') + z[1] + '</button>';
-        });
-        html += '</div><div style="margin:12px 0 6px;font-size:14px;"><b>⚔️ Удар (выбери 1):</b></div>'
-          + '<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;">';
-        LEV_TGT.forEach(function(z) {
-          const on = lv.target === z[0];
-          html += '<button onclick="levAct(\'tgt\', \'' + z[0] + '\')" style="' + (on ? 'background:#c0392b;' : '') + '">'
-            + (on ? '🎯 ' : '') + z[1] + '</button>';
-        });
-        html += '</div>';
-        const ready = (lv.blocks || []).length === 2 && lv.target;
-        html += '<button onclick="levAct(\'attack\', \'\')" style="margin-top:14px;font-size:16px;padding:10px 26px;'
-          + (ready ? 'background:#c0392b;' : 'opacity:.45;') + '">⚔️ Атаковать!</button>';
       }
+      if (far) {
+        html += '<div style="margin:12px 0;font-size:13px;color:var(--hint);line-height:1.5;">🧭 '
+          + 'Блоки и цель можно выбрать заранее — «⚔️ Атаковать» загорится, когда подплывёшь '
+          + 'ближе 500 км.</div>';
+      }
+      html += '<div style="margin:14px 0 6px;font-size:14px;"><b>🛡 Блоки (выбери 2):</b></div>'
+        + '<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;">';
+      LEV_BLK.forEach(function(z) {
+        const on = (lv.blocks || []).indexOf(z[0]) >= 0;
+        html += '<button onclick="levAct(\'blk\', \'' + z[0] + '\')" style="' + (on ? 'background:#2e86c1;' : '') + '">'
+          + (on ? '✅ ' : '') + z[1] + '</button>';
+      });
+      html += '</div><div style="margin:12px 0 6px;font-size:14px;"><b>⚔️ Удар (выбери 1):</b></div>'
+        + '<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;">';
+      LEV_TGT.forEach(function(z) {
+        const on = lv.target === z[0];
+        html += '<button onclick="levAct(\'tgt\', \'' + z[0] + '\')" style="' + (on ? 'background:#c0392b;' : '') + '">'
+          + (on ? '🎯 ' : '') + z[1] + '</button>';
+      });
+      html += '</div>';
+      const ready = (lv.blocks || []).length === 2 && lv.target && !far
+        && lv.cooldown_left <= 0 && !lv.in_duel;
+      html += '<button onclick="levAct(\'attack\', \'\')" style="margin-top:14px;font-size:16px;padding:10px 26px;'
+        + (ready ? 'background:#c0392b;' : 'opacity:.45;') + '">⚔️ Атаковать!</button>';
     }
     if (levLastResult) {
       html += '<div style="margin-top:12px;font-size:13px;line-height:1.6;background:rgba(120,120,120,.15);'
@@ -1743,8 +1747,13 @@
         renderLevCard(levLastState);
       }
     } else {
-      status('⚠️ ' + (d.error || 'не вышло'));
-      if (r.status === 409 || r.status === 429) load();
+      const err = '⚠️ ' + (d.error || 'не вышло');
+      status(err);
+      if (levLastState && levModalOpen) {
+        levLastResult = err;
+        renderLevCard(levLastState);
+      }
+      if (r.status === 409 || r.status === 429 || r.status === 403) load();
     }
   };
   function updateLev(lv) {
