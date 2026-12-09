@@ -3779,7 +3779,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-10-0113"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-10-0119"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -7282,9 +7282,13 @@ class AppHandler(BaseHTTPRequestHandler):
             chat_id, user, name, payload = self._ship_payload()
             action = str(payload.get("action", ""))[:8]
             zone = str(payload.get("zone", ""))[:8]
-        except Exception:
-            self._json_response(400, {"error": "bad request"})
-            return
+            self._levact_core(chat_id, user, name, action, zone)
+        except Exception as e:
+            import traceback
+            logline(f"LEVACT ERROR {e!r}\n{traceback.format_exc()}")
+            self._json_response(500, {"error": f"levact: {e!r}"})
+
+    def _levact_core(self, chat_id, user, name, action, zone):
         lev = leviathan_state["active"].get(str(chat_id))
         if lev is None:
             self._json_response(409, {"error": "Левиафан ушёл в глубину — рейд окончен"})
