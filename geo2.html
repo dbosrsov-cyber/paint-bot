@@ -1575,7 +1575,8 @@
       if (s.lev_broken) {
         html += '<br>🐙 повреждён Левиафаном';
         if (s.repairing) {
-          html += ' — 🔧 ремонт идёт…';
+          html += ' — 🔧 ремонт идёт… <span id="shipRepairCnt" data-left="'
+            + (s.repair_left || 0) + '">' + fmtHMS(s.repair_left || 0) + '</span>';
         } else if (s.repair_ready) {
           html += ' <button onclick="shipRepair()" style="background:#e67e22;">🔧 Ремонт (2ч)</button>';
         } else {
@@ -3496,6 +3497,15 @@
       + (data.leviathan ? ' • 🐙 ЛЕВИАФАН НА КАРТЕ!' : ''));
   }
   setInterval(load, 60000);  // автообновление; позиции писем считает сервер по времени
+  // секундный отсчёт ремонта Галеона в открытом попапе корабля
+  setInterval(() => {
+    const el = document.getElementById('shipRepairCnt');
+    if (!el) return;
+    let left = parseInt(el.dataset.left || '0', 10) - 1;
+    if (left < 0) left = 0;
+    el.dataset.left = String(left);
+    el.textContent = fmtHMS(left);
+  }, 1000);
 
   map.on('click', e => {
     if (sifaAreaMode) { sifaPickArea(e.latlng); return; }
