@@ -3779,7 +3779,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-10-0108"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-10-0113"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -7303,10 +7303,6 @@ class AppHandler(BaseHTTPRequestHandler):
         if ship_in_duel(chat_id, mkey) is not None:
             self._json_response(409, {"error": "сначала закончи абордаж — потом к Левиафану"})
             return
-        if haversine_km(sh["lat"], sh["lon"], lev["lat"], lev["lon"]) > SHIP_BOARD_KM:
-            self._json_response(403, {"error": (
-                f"подплыви на Галеоне ближе — до Левиафана больше {int(SHIP_BOARD_KM)} км 🧭")})
-            return
         pkey = f"{chat_id}|{mkey}"
         pend = lev_web_pending.setdefault(pkey, {"blocks": set(), "target": None})
 
@@ -7331,6 +7327,10 @@ class AppHandler(BaseHTTPRequestHandler):
             self._json_response(200, _state())
             return
         if action == "attack":
+            if haversine_km(sh["lat"], sh["lon"], lev["lat"], lev["lon"]) > SHIP_BOARD_KM:
+                self._json_response(403, {"error": (
+                    f"подплыви на Галеоне ближе — до Левиафана больше {int(SHIP_BOARD_KM)} км 🧭")})
+                return
             left = max(0, int(LEVIATHAN_ATK_COOLDOWN - (time.time() - lev["atk_ts"].get(mkey, 0))))
             if left > 0:
                 self._json_response(429, {"error": f"корабль перезаряжается — следующая атака через {left // 60} мин",
