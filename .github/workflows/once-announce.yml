@@ -1,0 +1,30 @@
+name: once-announce
+on:
+  workflow_dispatch:
+    inputs:
+      chat_id:
+        required: true
+        type: string
+      text:
+        required: true
+        type: string
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    steps:
+      - name: send telegram message
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, urllib.request
+          tok = os.environ["BOT_TOKEN"]
+          text = os.environ["ANN_TEXT"]
+          chat_id = os.environ["ANN_CHAT"]
+          payload = {"chat_id": int(chat_id), "text": text, "parse_mode": "HTML"}
+          req = urllib.request.Request("https://api.telegram.org/bot%s/sendMessage" % tok,
+              data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"}, method="POST")
+          print(urllib.request.urlopen(req, timeout=30).read().decode()[:300])
+          PYEOF
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          ANN_TEXT: ${{ inputs.text }}
+          ANN_CHAT: ${{ inputs.chat_id }}
