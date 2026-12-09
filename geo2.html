@@ -335,6 +335,7 @@
 <button id="sifaExitBtn" title="Выйти из игры Сифа">🐬</button>
 <button id="walkerGoBtn">🚶 Отправить</button>
 <div id="shipDuelModal" class="modal" style="display:none;"></div>
+<div id="levModal" class="modal" style="display:none;"></div>
 <div id="shipWatchModal" class="modal" style="display:none;"></div>
 <div id="sifaAreaBar">
   <span>Сохранить границы?</span>
@@ -450,6 +451,7 @@
       <button id="evtMeteorBtn">☄️ Метеорит</button>
       <button id="evtStormBtn">🌩 Шторм на мой остров</button>
       <button id="evtLogBtn">🪵 Бревно в море Сифы</button>
+      <button id="evtLevBtn">🐙 Призвать Левиафана</button>
     </div>
     <div style="display:flex;justify-content:flex-end;margin-top:12px;">
       <button id="eventsCloseBtn" class="btn-cancel">Закрыть</button>
@@ -620,7 +622,7 @@
   const status = t => {
     statusEl.textContent = t;
     // события (с эмодзи) оседают в строке под ником — её видно, пока не заменит следующее событие
-    if (/[🌋☄🐳🏝💩📬🎁✉]/.test(t)) {
+    if (/[🌋☄🐳🏝💩📬🎁✉🐙]/.test(t)) {
       eventBarEl.textContent = t;
       eventBarEl.style.display = 'flex';
     }
@@ -703,7 +705,8 @@
         volcano: '🌋 Вулкан извергается — ищи на карте!',
         meteor: '☄️ Метеорит упал — спеши собрать ЗП!',
         storm: '🌩 Шторм на твоём острове — 15 минут на сбор дерева!',
-        log: '🪵 Бревно появилось в море Сифы — ищи на карте!'
+        log: '🪵 Бревно появилось в море Сифы — ищи на карте!',
+        leviathan: '🐙 Левиафан поднялся из глубин — ищи на карте!'
       };
       status(EVT_STATUS[kind] || '⚡ Событие вызвано');
       load();
@@ -729,6 +732,9 @@
   document.getElementById('evtLogBtn').onclick = () => {
     document.getElementById('eventsModal').style.display = 'none'; spawnEvent('log');
   };
+  document.getElementById('evtLevBtn').onclick = () => {
+    document.getElementById('eventsModal').style.display = 'none'; spawnEvent('leviathan');
+  };
 
   let pending = null;
   const markers = {};  // user_key -> L.marker
@@ -750,6 +756,7 @@
     meteorMarkers.forEach(m => map.removeLayer(m));
     meteorMarkers.length = 0;
     if (volcanoMarker) { map.removeLayer(volcanoMarker); volcanoMarker = null; }
+    if (levMarker) { map.removeLayer(levMarker); levMarker = null; }
     if (submarineMarker) { map.removeLayer(submarineMarker); submarineMarker = null; }
     if (marketMarker) { map.removeLayer(marketMarker); marketMarker = null; lastMarket = null; }
     if (mailboxMarker) { map.removeLayer(mailboxMarker); mailboxMarker = null; }
@@ -1619,6 +1626,127 @@
     if (r.ok && d.phase) openShipDuel(d);
     else status('⚠️ ' + (d.error || 'не вышло'));
   };
+
+  // ---------- Левиафан: маркер босса и карточка боя в игре ----------
+  let levMarker = null;
+  let levModalOpen = false;
+  let levLastResult = '';
+  let levLastState = null;
+  const LEV_BLK = [['bow', '⚓ Нос'], ['sail', '⛵ Паруса'], ['side', '🛡 Борт'], ['stern', '🌀 Корма']];
+  const LEV_TGT = [['eye', '👁 Глаз'], ['gills', '🫧 Жабры'], ['mouth', '👄 Пасть'], ['tail', '🌀 Хвост']];
+  function levIcon() {
+    return L.divIcon({
+      html: '<div class="mk mk-pulse" style="font-size:84px;line-height:1;filter:drop-shadow(0 2px 4px rgba(0,0,0,.5))">🐙</div>',
+      className: 'emoji-marker',
+      iconSize: [108, 108], iconAnchor: [54, 54], popupAnchor: [0, -50],
+    });
+  }
+  function renderLeviathan(lv) {
+    if (levMarker) { map.removeLayer(levMarker); levMarker = null; }
+    const mk = L.marker([lv.lat, lv.lon], {icon: levIcon()}).addTo(map);
+    mk.bindPopup('<b>Левиафан</b> 🐙<br>HP: <b>' + lv.hp + '/' + lv.max_hp + '</b>'
+      + (lv.raged ? ' • 🤬 В ЯРОСТИ' : '')
+      + '<br><button onclick="openLevBattle()" style="background:#c0392b;">⚔️ Бой!</button>');
+    levMarker = mk;
+  }
+  window.openLevBattle = () => {
+    if (levMarker) levMarker.closePopup();
+    levModalOpen = true;
+    if (levLastState) renderLevCard(levLastState);
+  };
+  function fmtHMS(sec) {
+    sec = Math.max(0, sec);
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return (h > 0 ? h + ':' + String(m).padStart(2, '0') : String(m).padStart(2, '0')) + ':' + String(s).padStart(2, '0');
+  }
+  function renderLevCard(lv) {
+    const el = document.getElementById('levModal');
+    if (!el || !levModalOpen) return;
+    const bossBar = Math.round(100 * lv.hp / lv.max_hp);
+    const shipBar = Math.round(100 * lv.ship_hp / lv.ship_max_hp);
+    let html = '<div class="modal-card" style="text-align:center;max-height:88vh;overflow-y:auto;">'
+      + '<b style="font-size:17px;">🐙 Бой с Левиафаном</b>'
+      + '<div style="margin:10px 0 4px;font-size:14px;">Чудовище: <b>' + lv.hp + '/' + lv.max_hp + ' HP</b>'
+      + (lv.raged ? ' • 🤬 в ярости (бьёт на 9)' : '') + '</div>'
+      + '<div style="height:12px;border-radius:6px;background:rgba(120,120,120,.3);overflow:hidden;">'
+      + '<div style="height:100%;width:' + bossBar + '%;background:#c0392b;"></div></div>'
+      + '<div style="margin:8px 0 2px;font-size:13px;color:var(--hint);">До конца рейда: '
+      + fmtHMS(lv.deadline_left) + '</div>';
+    if (!lv.have_ship) {
+      html += '<div style="margin:14px 0;font-size:14px;line-height:1.6;">⚓ Для боя нужен Галеон — '
+        + 'построй его на верфи своего острова (Действия острова → ⛵).</div>';
+    } else if (lv.ship_broken) {
+      html += '<div style="margin:14px 0;font-size:14px;line-height:1.6;">💀 Корабль выведен из боя — '
+        + 'плывёт к твоему острову. У берега будет кнопка «🔧 Ремонт» (2 часа).</div>';
+    } else {
+      html += '<div style="margin:10px 0 4px;font-size:14px;">Твой Галеон: <b>' + Math.max(0, lv.ship_hp)
+        + '/' + lv.ship_max_hp + ' HP</b></div>'
+        + '<div style="height:10px;border-radius:5px;background:rgba(120,120,120,.3);overflow:hidden;">'
+        + '<div style="height:100%;width:' + shipBar + '%;background:#2e86c1;"></div></div>';
+      if (lv.in_duel) {
+        html += '<div style="margin:12px 0;font-size:14px;">⚔️ Сначала закончи абордаж — потом к Левиафану.</div>';
+      } else if (lv.cooldown_left > 0) {
+        html += '<div style="margin:12px 0;font-size:14px;">⏳ Корабль перезаряжается: '
+          + fmtHMS(lv.cooldown_left) + '</div>';
+      } else {
+        html += '<div style="margin:14px 0 6px;font-size:14px;"><b>🛡 Блоки (выбери 2):</b></div><div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;">';
+        LEV_BLK.forEach(function(z) {
+          const on = (lv.blocks || []).indexOf(z[0]) >= 0;
+          html += '<button onclick="levAct(\'blk\', \'' + z[0] + '\')" style="' + (on ? 'background:#2e86c1;' : '') + '">'
+            + (on ? '✅ ' : '') + z[1] + '</button>';
+        });
+        html += '</div><div style="margin:12px 0 6px;font-size:14px;"><b>⚔️ Удар (выбери 1):</b></div>'
+          + '<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;">';
+        LEV_TGT.forEach(function(z) {
+          const on = lv.target === z[0];
+          html += '<button onclick="levAct(\'tgt\', \'' + z[0] + '\')" style="' + (on ? 'background:#c0392b;' : '') + '">'
+            + (on ? '🎯 ' : '') + z[1] + '</button>';
+        });
+        html += '</div>';
+        const ready = (lv.blocks || []).length === 2 && lv.target;
+        html += '<button onclick="levAct(\'attack\', \'\')" style="margin-top:14px;font-size:16px;padding:10px 26px;'
+          + (ready ? 'background:#c0392b;' : 'opacity:.45;') + '">⚔️ Атаковать!</button>';
+      }
+    }
+    if (levLastResult) {
+      html += '<div style="margin-top:12px;font-size:13px;line-height:1.6;background:rgba(120,120,120,.15);'
+        + 'border-radius:10px;padding:8px;">' + levLastResult + '</div>';
+    }
+    html += '<div style="display:flex;justify-content:flex-end;margin-top:12px;">'
+      + '<button class="btn-cancel" onclick="closeLevBattle()">Закрыть</button></div></div>';
+    el.innerHTML = html;
+    el.style.display = 'flex';
+  }
+  window.closeLevBattle = () => {
+    levModalOpen = false;
+    document.getElementById('levModal').style.display = 'none';
+  };
+  window.levAct = async (action, zone) => {
+    const r = await fetch('/levact', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({chat: chat, user: myKey(), name: userName(), action: action, zone: zone})});
+    const d = await r.json().catch(() => ({}));
+    if (r.ok && action === 'attack') {
+      levLastResult = (d.result || '').replace(/\n/g, '<br>');
+      status('🐙 Залп выполнен!');
+      load();
+    } else if (r.ok) {
+      if (levLastState) {
+        levLastState.blocks = d.blocks || [];
+        levLastState.target = d.target || null;
+        renderLevCard(levLastState);
+      }
+    } else {
+      status('⚠️ ' + (d.error || 'не вышло'));
+      if (r.status === 409 || r.status === 429) load();
+    }
+  };
+  function updateLev(lv) {
+    if (levMarker) { map.removeLayer(levMarker); levMarker = null; }
+    levLastState = lv || null;
+    if (!lv) { levLastResult = ''; closeLevBattle(); return; }
+    renderLeviathan(lv);
+    renderLevCard(lv);
+  }
 
   // ---------- Абордаж: дуэль КНБ (3 раунда) ----------
   let shipDuelCur = null, shipDuelPoll = null;
@@ -3318,6 +3446,7 @@
       (data.planes || []).forEach(renderPlane);
       if (data.volcano) renderVolcano(data.volcano);
       else if (volcanoMarker) { map.removeLayer(volcanoMarker); volcanoMarker = null; }
+      updateLev(data.leviathan);
       (data.gifts || []).forEach(renderGift);
       if (data.submarine) renderSubmarine(data.submarine);
       else if (submarineMarker) { map.removeLayer(submarineMarker); submarineMarker = null; }
@@ -3348,7 +3477,8 @@
       + ' • 🏝️ Островов: ' + (data.islands || []).length
       + (data.volcano ? ' • 🌋 ВУЛКАН НА КАРТЕ!' : '')
       + (data.meteors && data.meteors.some(m => m.fresh && m.zp) ? ' • 💥 МЕТЕОРИТ!' : '')
-      + (data.submarine && !data.submarine.used ? ' • 🐳 ПОХОТЛИВЫЙ КИТ В ОКЕАНЕ!' : ''));
+      + (data.submarine && !data.submarine.used ? ' • 🐳 ПОХОТЛИВЫЙ КИТ В ОКЕАНЕ!' : '')
+      + (data.leviathan ? ' • 🐙 ЛЕВИАФАН НА КАРТЕ!' : ''));
   }
   setInterval(load, 60000);  // автообновление; позиции писем считает сервер по времени
 
