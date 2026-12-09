@@ -1453,7 +1453,11 @@
           const d = (isl.dmg || {})[b];
           const em = ISLAND_BUILDINGS[b] ? ISLAND_BUILDINGS[b][0] : '';
           return d ? '<span style="opacity:.45;">' + em + '🔨</span>' : em;
-        }).join(' ');
+        }).join(' ')
+      // Скелет Левиафана: собран — обычный 💀; не собран — всегда серый, клик показывает части
+      + (isl.skeleton ? ' 💀'
+        : ' <span onclick="showLevParts(&quot;' + isl.owner + '&quot;)" style="cursor:pointer;'
+          + 'filter:grayscale(1);opacity:.55;font-size:20px;" title="Скелет Левиафана: прогресс">💀</span>');
     const legTxt = {
       to_guest: '✈️ самолёт летит за гостем…',
       to_island: '✈️ гостя везут на остров…',
@@ -1654,6 +1658,38 @@
         : '<br><small>Подплыви на Галеоне ближе 500 км — тогда откроется бой.</small>'));
     levMarker = mk;
   }
+  // серый 💀 на острове: какие части скелета собраны и сколько повторок каждой
+  window.showLevParts = (owner) => {
+    const isl = (lastIslands || []).find(i => i.owner === owner);
+    if (!isl) return;
+    const have = isl.lev_parts_list || [];
+    const all = isl.lev_parts_all || [];
+    const uniq = {};
+    have.forEach(p => { uniq[p] = (uniq[p] || 0) + 1; });
+    const uniqN = Object.keys(uniq).length;
+    let rows = all.map(p => {
+      const n = uniq[p] || 0;
+      const missing = n === 0;
+      const dup = n > 1 ? ' <span style="opacity:.6;font-size:12px;">×' + n + '</span>' : '';
+      return '<div style="display:flex;justify-content:space-between;padding:3px 4px;'
+        + (missing ? 'opacity:.4;' : '') + '">'
+        + '<span>' + (missing ? '▫️' : '✅') + ' ' + escapeHtml(p) + '</span>'
+        + '<span>' + (n ? 'собрано' + dup : 'нет') + '</span></div>';
+    }).join('');
+    const el = document.getElementById('levModal');
+    el.innerHTML = '<div class="modal-card" style="max-height:80vh;overflow-y:auto;">'
+      + '<b style="font-size:17px;">💀 Скелет Левиафана</b>'
+      + '<div style="margin:8px 0 10px;font-size:14px;">остров «' + escapeHtml(isl.name) + '» • собрано '
+      + uniqN + ' из ' + all.length + ' частей' + (isl.skeleton ? ' • <b>построен!</b>' : '') + '</div>'
+      + '<div style="text-align:left;font-size:14px;border:1px solid rgba(140,160,180,.25);'
+      + 'border-radius:10px;padding:6px;">' + rows + '</div>'
+      + '<div style="font-size:12px;color:var(--hint);margin-top:10px;line-height:1.5;">'
+      + 'Части падают за победу над Левиафаном, повторки бывают. Соберёшь все '
+      + all.length + ' — скелет встанет на острове (команда /skeleton).</div>'
+      + '<div style="display:flex;justify-content:flex-end;margin-top:12px;">'
+      + '<button class="btn-cancel" onclick="document.getElementById(\'levModal\').style.display=\'none\'">Закрыть</button></div></div>';
+    el.style.display = 'flex';
+  };
   window.openLevBattle = () => {
     if (levMarker) levMarker.closePopup();
     levModalOpen = true;
