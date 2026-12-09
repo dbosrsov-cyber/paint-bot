@@ -3779,7 +3779,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-10-0059"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-10-0103"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -5932,6 +5932,9 @@ class AppHandler(BaseHTTPRequestHandler):
                                                         or _lship.get("repair_until"))),
                         "ship_hp": lev["ship_hp"].get(_lkey, LEVIATHAN_SHIP_HP) if _lkey else LEVIATHAN_SHIP_HP,
                         "ship_max_hp": LEVIATHAN_SHIP_HP,
+                        "ship_dist": (round(haversine_km(_lship["lat"], _lship["lon"],
+                                                          lev["lat"], lev["lon"]), 1)
+                                      if _lship is not None else None),
                         "cooldown_left": max(0, int(LEVIATHAN_ATK_COOLDOWN - (now - _llast))),
                         "in_duel": bool(_lkey and ship_in_duel(chat_id, _lkey) is not None),
                         "blocks": sorted(_lpend["blocks"]) if _lpend else [],
@@ -7299,6 +7302,10 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         if ship_in_duel(chat_id, mkey) is not None:
             self._json_response(409, {"error": "сначала закончи абордаж — потом к Левиафану"})
+            return
+        if haversine_km(sh["lat"], sh["lon"], lev["lat"], lev["lon"]) > SHIP_BOARD_KM:
+            self._json_response(403, {"error": (
+                f"подплыви на Галеоне ближе — до Левиафана больше {int(SHIP_BOARD_KM)} км 🧭")})
             return
         pkey = f"{chat_id}|{mkey}"
         pend = lev_web_pending.setdefault(pkey, {"blocks": set(), "target": None})
@@ -10800,6 +10807,10 @@ async def cmd_levraid(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             return
         if ship_in_duel(chat_id, user_key) is not None:
             await update.message.reply_text("⚔️ Сначала закончи абордаж — потом к Левиафану.")
+            return
+        if haversine_km(sh["lat"], sh["lon"], lev["lat"], lev["lon"]) > SHIP_BOARD_KM:
+            await update.message.reply_text(
+                f"🧭 Подплыви на Галеоне ближе — до Левиафана больше {int(SHIP_BOARD_KM)} км.")
             return
         lev_pending[uid] = {"chat": chat_id, "user": user_key, "blocks": set(), "target": None}
         await update.message.reply_text(
