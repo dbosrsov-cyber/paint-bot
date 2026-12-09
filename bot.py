@@ -3779,7 +3779,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-10-0239"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-10-0245"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -10580,6 +10580,7 @@ def _lev_victory(chat_id: int, lev: dict) -> None:
             marker["poops"] = marker.get("poops", 0) + 5
         isl = island_of(chat_id, shipuser, "")
         if isl is not None:
+            # слава — только островам, чьи капитаны реально били босса
             _lev_add_glory(isl, 1)
             part = random.choice(LEVI_SKELETON_PARTS)
             isl.setdefault("lev_parts", []).append(part)
@@ -10588,14 +10589,6 @@ def _lev_victory(chat_id: int, lev: dict) -> None:
         marker = geo_state.get(chat_id, {}).get(mkey) if mkey else None
         if marker is not None:
             stardust_earn(chat_id, marker.get("user", shipuser), 3 - rank, marker.get("name", ""))
-    for k, isl in _lev_islands(chat_id):
-        _lev_add_glory(isl, 5)
-    if lev["dmg"]:
-        mkey = resolve_marker_key(chat_id, top[0][0], "")
-        fin_marker = geo_state.get(chat_id, {}).get(mkey) if mkey else None
-        fin_isl = island_of(chat_id, top[0][0], "")
-        if fin_isl is not None:
-            _lev_add_glory(fin_isl, 1)
     geo_save_to_github()
     islands_save_to_github()
     top_txt = ", ".join(f"{i+1}. {n}" for i, n in enumerate(names[:3])) or "—"
@@ -10603,7 +10596,7 @@ def _lev_victory(chat_id: int, lev: dict) -> None:
                        f"🏆 <b>Левиафан повержен!</b>\n"
                        f"Каждому участнику: +10 дерева, +5 какашек и случайная часть скелета "
                        f"(повторки бывают, терпение!). Топ капитанов: {top_txt}. "
-                       f"Все острова чата получили ⭐ +5 славы.",
+                       f"Острова боевых капитанов получили по ⭐ +1 славы.",
                        html_mode=True)
     logline(f"leviathan VICTORY chat={chat_id} top={names[:3]}")
 
