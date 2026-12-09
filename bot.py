@@ -3779,7 +3779,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-10-0136"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-10-0151"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -7542,8 +7542,8 @@ class AppHandler(BaseHTTPRequestHandler):
             if sh.get("sunk"):
                 self._json_response(409, {"error": "твой корабль на дне… строй новый"})
                 return
-            if sh.get("lev_broken") or sh.get("repair_until"):
-                self._json_response(409, {"error": "корабль требует ремонта — он плывёт к твоему острову"})
+            if sh.get("repair_until"):
+                self._json_response(409, {"error": "корабль в доке на ремонте — руль заблокирован 🔧"})
                 return
             if ship_in_duel(chat_id, sh["user"]):
                 self._json_response(409, {"error": "в бою корабль не слушается руля!"})
@@ -10457,7 +10457,7 @@ async def announce_geo2_release_job(context) -> None:
 
 # ---------- Левиафан: командный морской рейд (раз в 3 дня, 24ч на победу) ----------
 LEVIATHAN_FILE = "leviathan.json"
-LEVIATHAN_HP = 120            # HP босса на чат
+LEVIATHAN_HP = 500            # HP босса на чат
 LEVIATHAN_SHIP_HP = 24        # прочность корабля в рейде
 LEVIATHAN_HIT_BOSS = 8        # урон боссу за прошедший удар
 LEVIATHAN_HIT_SHIP = 6        # урон кораблю, если удар не заблокирован
@@ -10665,18 +10665,13 @@ def _lev_finish(chat_id: int, lev: dict, victory: bool) -> None:
 
 
 def _lev_sail_home(chat_id: int, shipuser: str) -> None:
-    """Проигравший корабль сам плывёт к острову владельца."""
+    """Проигравший корабль выведен из боя: ремонт только у своего острова,
+    но плывёт туда сам — капитан направляет его вручную."""
     sh = ships_state.get(ship_key(chat_id, shipuser))
-    isl = island_of(chat_id, shipuser, "")
     if sh is None:
         return
     sh["lev_broken"] = True
     sh["repair_ready"] = False
-    if isl is not None:
-        sh["nav_from_lat"], sh["nav_from_lon"] = sh["lat"], sh["lon"]
-        sh["to_lat"], sh["to_lon"] = isl["lat"], isl["lon"]
-        sh["nav_ts"] = time.time()
-        sh["route"] = None
     ships_save_to_github()
 
 
@@ -10712,9 +10707,10 @@ async def leviathan_sweep_job(context) -> None:
             continue
         chat_id, shipuser = sh.get("chat"), sh["user"]
         isl = island_of(chat_id, shipuser, "")
-        arrived = sh.get("to_lat") is None
-        near = arrived and isl is not None and haversine_km(
-            sh["lat"], sh["lon"], isl["lat"], isl["lon"]) <= LEVIATHAN_DOCK_KM
+        # капитан сам доводит повреждённый корабль: ремонт доступен, как только
+        # Галеон в радиусе дока у своего острова (на якоре или в движении)
+        near = (isl is not None and haversine_km(
+            sh["lat"], sh["lon"], isl["lat"], isl["lon"]) <= LEVIATHAN_DOCK_KM)
         if not sh.get("repair_ready") and near:
             sh["repair_ready"] = True
             ships_save_to_github()
@@ -10723,8 +10719,8 @@ async def leviathan_sweep_job(context) -> None:
                 try:
                     await context.bot.send_message(
                         tid,
-                        f"🛠 Твой Галеон доплыл до острова «{isl.get('name', 'свой')}» — на карте "
-                        f"у берега появилась кнопка «🔧 Ремонт» (2 часа). Абордаж недоступен, "
+                        f"🛠 Твой повреждённый Галеон у берегов острова «{isl.get('name', 'свой')}» — "
+                        f"на карте появилась кнопка «🔧 Ремонт» (2 часа). Абордаж недоступен, "
                         f"пока корабль чинится.")
                 except Exception:
                     pass
@@ -10846,7 +10842,7 @@ def _lev_attack_core(chat_id: int, user_key: str, blocks: set, target: str) -> s
     else:
         lines.append(f"🌊 Удар по {bnames[lev_strike]} — ты это предвидел: блок выдержал, без урона.")
     if ship_hp <= 0:
-        lines.append("\n💀 <b>Корабль выведен из боя!</b> Он сам плывёт к твоему острову — "
+        lines.append("\n💀 <b>Корабль выведен из боя!</b> Направь его к своему острову — "
                      "у берега появится кнопка «🔧 Ремонт» (2 часа). Абордаж до ремонта недоступен.")
         _lev_sail_home(chat_id, user_key)
     if lev["hp"] <= 0:
