@@ -3779,7 +3779,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-10-0245"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-10-0252"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -10699,6 +10699,22 @@ async def leviathan_sweep_job(context) -> None:
             tg_send_message_id(cid, "🐙 <b>Левиафан в ярости!</b> Его удары по кораблям теперь "
                                   "сносят по 9 HP. Добивайте, пока не доплыл до островов!",
                                html_mode=True)
+        # напоминание раз в 6 часов: босс жив — спешите, иначе удар по острову
+        if now - float(lev.get("nag_ts", lev["spawn_ts"])) >= 6 * 3600:
+            lev["nag_ts"] = now
+            leviathan_save_to_github()
+            left_h = max(1, int((lev["deadline"] - now) / 3600))
+            try:
+                tg_send_with_cleanup(
+                    cid,
+                    f"🐙 Левиафан всё ещё бушует в море! До его удара по чьему-то острову "
+                    f"осталось ~{left_h} ч. Капитанам Галеонов — спешить: жми на 🐙 на карте "
+                    f"в игре Гео и бей, пока корабли держатся! ⚔️",
+                    3 * 3600,
+                    html_mode=True,
+                )
+            except Exception as e:
+                print(f"[paint_bot] lev nag не ушёл: {e!r}", flush=True)
         if now >= lev["deadline"]:
             _lev_finish(cid, lev, victory=False)
             continue
