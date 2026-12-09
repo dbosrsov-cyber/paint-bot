@@ -3779,7 +3779,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-10-0156"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-10-0201"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -5537,6 +5537,8 @@ class AppHandler(BaseHTTPRequestHandler):
                         "lev_broken": bool(sh.get("lev_broken")),
                         "repair_ready": bool(sh.get("repair_ready")),
                         "repairing": bool(sh.get("repair_until")),
+                        "repair_left": (max(0, int(sh["repair_until"] - now))
+                                        if sh.get("repair_until") else 0),
                         "wins": sh.get("wins", 0),
                         "sponsor": 1 if sponsor_active(
                             chat_id, (geo_state.get(chat_id, {}).get(sh["user"]) or {}).get("tid")) else 0,
