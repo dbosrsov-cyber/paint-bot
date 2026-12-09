@@ -1747,7 +1747,8 @@
         renderLevCard(levLastState);
       }
     } else {
-      const err = '⚠️ ' + (d.error || 'не вышло');
+      const raw = await r.text().catch(() => '');
+      const err = '⚠️ [' + r.status + '] ' + (d.error || raw.slice(0, 200) || 'не вышло');
       status(err);
       if (levLastState && levModalOpen) {
         levLastResult = err;
