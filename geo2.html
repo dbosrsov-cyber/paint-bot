@@ -1635,11 +1635,11 @@
   const LEV_BLK = [['bow', '⚓ Нос'], ['sail', '⛵ Паруса'], ['side', '🛡 Борт'], ['stern', '🌀 Корма']];
   const LEV_TGT = [['eye', '👁 Глаз'], ['gills', '🫧 Жабры'], ['mouth', '👄 Пасть'], ['tail', '🌀 Хвост']];
   function levIcon() {
-    // как у Галеонов: 56px — не загораживает карту, но видно издалека
+    // в 2 раза меньше Галеона (28px) — аккуратный босс, не закрывает карту
     return L.divIcon({
-      html: '<div class="mk mk-pulse" style="font-size:46px;line-height:1;filter:drop-shadow(0 2px 4px rgba(0,0,0,.5))">🐙</div>',
+      html: '<div class="mk mk-pulse" style="font-size:23px;line-height:1;filter:drop-shadow(0 1px 3px rgba(0,0,0,.5))">🐙</div>',
       className: 'emoji-marker',
-      iconSize: [56, 56], iconAnchor: [28, 28], popupAnchor: [0, -26],
+      iconSize: [28, 28], iconAnchor: [14, 14], popupAnchor: [0, -14],
     });
   }
   function renderLeviathan(lv) {
