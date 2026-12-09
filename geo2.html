@@ -1437,8 +1437,16 @@
       + '<span style="font-size:22px">🏝️</span> <b>' + escapeHtml(isl.name) + '</b>'
       + '<br>владелец: ' + escapeHtml(isl.owner_name)
       + '<br>уровень: <b>' + isl.level + '</b> (' + isl.xp + ' опыта) • гостей побывало: '
-      + isl.visits + '<br>постройки: 🌴' + (built.length ? ' ' : ' (пока одна пальма)')
-      + built.map(b => ISLAND_BUILDINGS[b] ? ISLAND_BUILDINGS[b][0] : '').join(' ');
+      + isl.visits
+      + (isl.glory ? ' • ⭐ слава: <b>' + isl.glory + '</b>' : '')
+      + (isl.skeleton ? ' • 💀 Скелет Левиафана' : '')
+      + (isl.flooded ? ' • 🌊 <b>остров залит</b>' : '')
+      + '<br>постройки: 🌴' + (built.length ? ' ' : ' (пока одна пальма)')
+      + built.map(b => {
+          const d = (isl.dmg || {})[b];
+          const em = ISLAND_BUILDINGS[b] ? ISLAND_BUILDINGS[b][0] : '';
+          return d ? '<span style="opacity:.45;">' + em + '🔨</span>' : em;
+        }).join(' ');
     const legTxt = {
       to_guest: '✈️ самолёт летит за гостем…',
       to_island: '✈️ гостя везут на остров…',
@@ -1557,7 +1565,16 @@
       html += '<br>🏆 побед в морских боях: <b>' + (s.wins || 0) + '</b>';
     }
     if (s.mine && !s.sunk) {
-      if (s.in_duel) {
+      if (s.lev_broken) {
+        html += '<br>🐙 повреждён Левиафаном';
+        if (s.repairing) {
+          html += ' — 🔧 ремонт идёт…';
+        } else if (s.repair_ready) {
+          html += ' <button onclick="shipRepair()" style="background:#e67e22;">🔧 Ремонт (2ч)</button>';
+        } else {
+          html += ' — плывёт к твоему острову';
+        }
+      } else if (s.in_duel) {
         html += '<br>⚔️ абордаж идёт — бой в отдельном окне!';
       } else {
         html += '<br><button onclick="shipNavStart()">🧭 Отправить</button>';
@@ -1569,6 +1586,13 @@
     mk.bindPopup(html);
     shipMarkers[s.id || s.user] = mk;
   }
+  window.shipRepair = async () => {
+    const r = await fetch('/shiprepair', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({chat: chat, user: myKey(), name: userName()})});
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) { status('🔧 Ремонт начался — 2 часа, и Галеон снова в строю!'); load(); }
+    else status('⚠️ ' + (d.error || 'не вышло'));
+  };
   window.shipNavStart = () => {
     shipNavMode = !shipNavMode;
     status(shipNavMode ? '🧭 Кликни точку на ВОДЕ, куда плыть Галеону (5000 км/мин) — сушу обойдёт сам'
