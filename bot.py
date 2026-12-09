@@ -3779,7 +3779,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-10-0124"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-10-0136"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -5935,7 +5935,7 @@ class AppHandler(BaseHTTPRequestHandler):
                         "ship_dist": (round(haversine_km(_lship["lat"], _lship["lon"],
                                                           lev["lat"], lev["lon"]), 1)
                                       if _lship is not None else None),
-                        "cooldown_left": max(0, int(LEVIATHAN_ATK_COOLDOWN - (now - _llast))),
+                        "cooldown_left": 0,   # перезарядки удара нет: бьём, пока корабль жив
                         "in_duel": bool(_lkey and ship_in_duel(chat_id, _lkey) is not None),
                         "blocks": sorted(_lpend["blocks"]) if _lpend else [],
                         "target": (_lpend or {}).get("target"),
@@ -7334,11 +7334,6 @@ class AppHandler(BaseHTTPRequestHandler):
             if haversine_km(sh["lat"], sh["lon"], lev["lat"], lev["lon"]) > SHIP_BOARD_KM:
                 self._json_response(403, {"error": (
                     f"подплыви на Галеоне ближе — до Левиафана больше {int(SHIP_BOARD_KM)} км 🧭")})
-                return
-            left = max(0, int(LEVIATHAN_ATK_COOLDOWN - (time.time() - lev["atk_ts"].get(mkey, 0))))
-            if left > 0:
-                self._json_response(429, {"error": f"корабль перезаряжается — следующая атака через {left // 60} мин",
-                                          "cooldown_left": left})
                 return
             if len(pend["blocks"]) != 2 or pend["target"] is None:
                 self._json_response(400, {"error": "нужно 2 блока и 1 цель"})
@@ -10803,11 +10798,6 @@ async def cmd_levraid(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         if sh.get("lev_broken") or sh.get("repair_until"):
             await update.message.reply_text(
                 "🛠 Твой корабль требует ремонта после боя — доплыви до своего острова.")
-            return
-        last = lev["atk_ts"].get(user_key, 0)
-        if time.time() - last < LEVIATHAN_ATK_COOLDOWN:
-            left = int((LEVIATHAN_ATK_COOLDOWN - (time.time() - last)) / 60)
-            await update.message.reply_text(f"⏳ Корабль перезаряжается — следующая атака через {left} мин.")
             return
         if ship_in_duel(chat_id, user_key) is not None:
             await update.message.reply_text("⚔️ Сначала закончи абордаж — потом к Левиафану.")
