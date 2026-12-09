@@ -5913,6 +5913,30 @@ class AppHandler(BaseHTTPRequestHandler):
                     g for g in gifts_state.values()
                     if g["chat"] == chat_id and g.get("opened") and g.get("picture")
                     and viewer_matches(g["to"], viewer, viewer_name, chat_id)])
+                # ---------- Левиафан: босс на карте + моя карточка боя ----------
+                lev = leviathan_state["active"].get(str(chat_id))
+                leviathan_out = None
+                if lev is not None:
+                    _lkey = resolve_marker_key(chat_id, viewer, viewer_name)
+                    _lship = (ships_state.get(ship_key(chat_id, _lkey))
+                              if _lkey else None)
+                    _lpend = lev_web_pending.get(f"{chat_id}|{_lkey}") if _lkey else None
+                    _llast = lev["atk_ts"].get(_lkey, 0) if _lkey else 0
+                    leviathan_out = {
+                        "lat": lev["lat"], "lon": lev["lon"],
+                        "hp": lev["hp"], "max_hp": lev["max_hp"],
+                        "raged": bool(lev.get("raged")),
+                        "deadline_left": max(0, int(lev["deadline"] - now)),
+                        "have_ship": _lship is not None and not _lship.get("sunk"),
+                        "ship_broken": bool(_lship and (_lship.get("lev_broken")
+                                                        or _lship.get("repair_until"))),
+                        "ship_hp": lev["ship_hp"].get(_lkey, LEVIATHAN_SHIP_HP) if _lkey else LEVIATHAN_SHIP_HP,
+                        "ship_max_hp": LEVIATHAN_SHIP_HP,
+                        "cooldown_left": max(0, int(LEVIATHAN_ATK_COOLDOWN - (now - _llast))),
+                        "in_duel": bool(_lkey and ship_in_duel(chat_id, _lkey) is not None),
+                        "blocks": sorted(_lpend["blocks"]) if _lpend else [],
+                        "target": (_lpend or {}).get("target"),
+                    }
             if changed:
                 geo_save_to_github()
                 letters_save_to_github()
@@ -5929,6 +5953,7 @@ class AppHandler(BaseHTTPRequestHandler):
                             "islands": islands_out, "planes": planes_out,
                             "ships": ships_out, "ship_duel": duel_out,
                             "ship_battles": battles_out,
+                            "leviathan": leviathan_out,
                             "market": market_out,
                             "me": me_key,
                             "viewer_admin": tg_chat_member_allowed(
@@ -7113,7 +7138,15 @@ class AppHandler(BaseHTTPRequestHandler):
             logline(f"200 /spawnevent log chat={chat_id} user={user!r} ({lat:.2f},{lon:.2f})")
             self._json_response(200, {"ok": True, "lat": lat, "lon": lon})
             return
-        self._json_response(400, {"error": "kind: volcano|meteor|storm|log"})
+        if kind == "leviathan":
+            if leviathan_state["active"].get(str(chat_id)):
+                self._json_response(409, {"error": "Левиафан уже бушует на карте 🐙"})
+                return
+            _lev_spawn(chat_id)
+            logline(f"200 /spawnevent leviathan chat={chat_id} user={user!r}")
+            self._json_response(200, {"ok": True})
+            return
+        self._json_response(400, {"error": "kind: volcano|meteor|storm|log|leviathan"})
 
     def _handle_subgift_post(self, url):
         """Отправка подарка: пользователь целится меткой адресата — от кита поплывёт подарок."""
@@ -7235,8 +7268,77 @@ class AppHandler(BaseHTTPRequestHandler):
             self._ship_pick()
         elif url.path == "/shipduelseen":
             self._ship_duel_seen()
+        elif url.path == "/levact":
+            self._handle_levact_post()
         else:
             self._json_response(404, {"error": "not found"})
+
+    def _handle_levact_post(self):
+        """Бой с Левиафаном внутри игры Гео: блок/цель/атака (вместо /raid в личке)."""
+        try:
+            chat_id, user, name, payload = self._ship_payload()
+            action = str(payload.get("action", ""))[:8]
+            zone = str(payload.get("zone", ""))[:8]
+        except Exception:
+            self._json_response(400, {"error": "bad request"})
+            return
+        lev = leviathan_state["active"].get(str(chat_id))
+        if lev is None:
+            self._json_response(409, {"error": "Левиафан ушёл в глубину — рейд окончен"})
+            return
+        mkey = resolve_marker_key(chat_id, user, name)
+        if not mkey:
+            self._json_response(404, {"error": "сначала поставь метку на карте"})
+            return
+        sh = ships_state.get(ship_key(chat_id, mkey))
+        if sh is None or sh.get("sunk"):
+            self._json_response(403, {"error": "нужен живой Галеон — построй на верфи ⚓"})
+            return
+        if sh.get("lev_broken") or sh.get("repair_until"):
+            self._json_response(409, {"error": "корабль требует ремонта — доплыви до своего острова"})
+            return
+        if ship_in_duel(chat_id, mkey) is not None:
+            self._json_response(409, {"error": "сначала закончи абордаж — потом к Левиафану"})
+            return
+        pkey = f"{chat_id}|{mkey}"
+        pend = lev_web_pending.setdefault(pkey, {"blocks": set(), "target": None})
+
+        def _state():
+            return {"ok": True, "blocks": sorted(pend["blocks"]), "target": pend["target"]}
+
+        if action == "blk":
+            if zone in pend["blocks"]:
+                pend["blocks"].discard(zone)
+            elif len(pend["blocks"]) < 2:
+                pend["blocks"].add(zone)
+            else:
+                self._json_response(409, {"error": "можно прикрыть только 2 зоны — сначала сними один блок"})
+                return
+            self._json_response(200, _state())
+            return
+        if action == "tgt":
+            if zone not in dict(LEVI_TARGET_ZONES):
+                self._json_response(400, {"error": "не та цель"})
+                return
+            pend["target"] = zone
+            self._json_response(200, _state())
+            return
+        if action == "attack":
+            left = max(0, int(LEVIATHAN_ATK_COOLDOWN - (time.time() - lev["atk_ts"].get(mkey, 0))))
+            if left > 0:
+                self._json_response(429, {"error": f"корабль перезаряжается — следующая атака через {left // 60} мин",
+                                          "cooldown_left": left})
+                return
+            if len(pend["blocks"]) != 2 or pend["target"] is None:
+                self._json_response(400, {"error": "нужно 2 блока и 1 цель"})
+                return
+            blocks, target = set(pend["blocks"]), pend["target"]
+            lev_web_pending.pop(pkey, None)
+            text = _lev_attack_core(chat_id, mkey, blocks, target)
+            logline(f"200 /levact attack chat={chat_id} user={mkey!r}")
+            self._json_response(200, {"ok": True, "result": text})
+            return
+        self._json_response(400, {"error": "action: blk|tgt|attack"})
 
     # ---------- Морской Рынок: захват локации и обмен подарков ----------
 
@@ -10370,6 +10472,7 @@ LEVI_SKELETON_PARTS = ["череп", "челюсть", "позвонок", "ре
 leviathan_state = {"active": {}, "raids": {}}  # active: chat_id(str) -> босс; raids: мета
 leviathan_lock = threading.Lock()
 lev_pending = {}  # uid -> {"chat":int, "blocks":set, "target":str|None, "mid":int} (только в памяти)
+lev_web_pending = {}  # "chat|user_key" -> {"blocks":set, "target":str|None} — карточка боя в игре Гео
 
 
 def leviathan_save_to_github() -> None:
@@ -10425,7 +10528,7 @@ def _lev_spawn(chat_id: int) -> None:
                     f"🐙 <b>Левиафан поднялся из глубин!</b>\n"
                     f"Координаты: {lat:.2f}, {lon:.2f}. У чата 24 часа, чтобы загнать его обратно. "
                     f"Ставь блоки, бей по уязвимостям — не дай дойти до островов!\n"
-                    f"⚔️ Атака: команда /raid в личке с ботом.{grace}",
+                    f"⚔️ Атака: жми на 🐙 на карте в игре Гео.{grace}",
                     html_mode=True)
     logline(f"leviathan spawn chat={chat_id} raid_no={meta['count']}")
 
@@ -10692,6 +10795,48 @@ async def cmd_levraid(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     await update.message.reply_text("Сейчас Левиафан не бушует. Отдохни, капитан ⚓")
 
 
+def _lev_attack_core(chat_id: int, user_key: str, blocks: set, target: str) -> str:
+    """Один залп по Левиафану: блоки/цель уже проверены. Возвращает текст раскрытия."""
+    lev = leviathan_state["active"].get(str(chat_id))
+    sh = ships_state.get(ship_key(chat_id, user_key))
+    if lev is None or sh is None or sh.get("sunk"):
+        return "Левиафан уже ушёл в глубину — рейд окончен."
+    lev["atk_ts"][user_key] = time.time()
+    ship_hp = lev["ship_hp"].setdefault(user_key, LEVIATHAN_SHIP_HP)
+    bnames = dict(LEVI_BLOCK_ZONES)
+    tnames = dict(LEVI_TARGET_ZONES)
+    lev_block = random.choice([z for z, _ in LEVI_TARGET_ZONES])
+    lev_strike = random.choice([z for z, _ in LEVI_BLOCK_ZONES])
+    hit_boss = target != lev_block
+    hit_ship = lev_strike not in blocks
+    lines = ["🐙 <b>Раскрытие!</b>"]
+    if hit_boss:
+        lev["hp"] -= LEVIATHAN_HIT_BOSS
+        lev["dmg"][user_key] = lev["dmg"].get(user_key, 0) + LEVIATHAN_HIT_BOSS
+        lines.append(f"⚔️ Ты целился в {tnames[target]} — Левиафан прикрыл "
+                     f"{tnames[lev_block]}: <b>−{LEVIATHAN_HIT_BOSS} HP</b> чудовищу!")
+    else:
+        lines.append(f"⚔️ Ты целился в {tnames[target]}, но Левиафан именно её и прикрыл — мимо.")
+    if hit_ship:
+        dmg_s = LEVIATHAN_HIT_SHIP_RAGE if lev.get("raged") else LEVIATHAN_HIT_SHIP
+        ship_hp -= dmg_s
+        lev["ship_hp"][user_key] = ship_hp
+        lines.append(f"🌊 Удар Левиафана пришёлся на {bnames[lev_strike]} — ты блокировал "
+                     f"{' и '.join(bnames[z] for z in blocks)}: <b>−{dmg_s} HP</b> твоему кораблю "
+                     f"(осталось {max(0, ship_hp)}/{LEVIATHAN_SHIP_HP}).")
+    else:
+        lines.append(f"🌊 Удар по {bnames[lev_strike]} — ты это предвидел: блок выдержал, без урона.")
+    if ship_hp <= 0:
+        lines.append("\n💀 <b>Корабль выведен из боя!</b> Он сам плывёт к твоему острову — "
+                     "у берега появится кнопка «🔧 Ремонт» (2 часа). Абордаж до ремонта недоступен.")
+        _lev_sail_home(chat_id, user_key)
+    if lev["hp"] <= 0:
+        lines.append("\n🏆 <b>Левиафан повержен!</b>")
+    leviathan_save_to_github()
+    ships_save_to_github()
+    return "\n".join(lines)
+
+
 async def on_lev_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     await query.answer()
@@ -10724,46 +10869,8 @@ async def on_lev_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         if len(p["blocks"]) != 2 or p["target"] is None:
             return
         lev_pending.pop(uid, None)
-        chat_id, user_key = p["chat"], p["user"]
-        lev = leviathan_state["active"].get(str(chat_id))
-        sh = ships_state.get(ship_key(chat_id, user_key))
-        if lev is None or sh is None or sh.get("sunk"):
-            await query.message.edit_text("Левиафан уже ушёл в глубину — рейд окончен.")
-            return
-        lev["atk_ts"][user_key] = time.time()
-        ship_hp = lev["ship_hp"].setdefault(user_key, LEVIATHAN_SHIP_HP)
-        bnames = dict(LEVI_BLOCK_ZONES)
-        tnames = dict(LEVI_TARGET_ZONES)
-        lev_block = random.choice([z for z, _ in LEVI_TARGET_ZONES])
-        lev_strike = random.choice([z for z, _ in LEVI_BLOCK_ZONES])
-        hit_boss = p["target"] != lev_block
-        hit_ship = lev_strike not in p["blocks"]
-        lines = [f"🐙 <b>Раскрытие!</b>"]
-        if hit_boss:
-            lev["hp"] -= LEVIATHAN_HIT_BOSS
-            lev["dmg"][user_key] = lev["dmg"].get(user_key, 0) + LEVIATHAN_HIT_BOSS
-            lines.append(f"⚔️ Ты целился в {tnames[p['target']]} — Левиафан прикрыл "
-                         f"{tnames[lev_block]}: <b>−{LEVIATHAN_HIT_BOSS} HP</b> чудовищу!")
-        else:
-            lines.append(f"⚔️ Ты целился в {tnames[p['target']]}, но Левиафан именно её и прикрыл — мимо.")
-        if hit_ship:
-            dmg_s = LEVIATHAN_HIT_SHIP_RAGE if lev.get("raged") else LEVIATHAN_HIT_SHIP
-            ship_hp -= dmg_s
-            lev["ship_hp"][user_key] = ship_hp
-            lines.append(f"🌊 Удар Левиафана пришёлся на {bnames[lev_strike]} — ты блокировал "
-                         f"{' и '.join(bnames[z] for z in p['blocks'])}: <b>−{dmg_s} HP</b> твоему кораблю "
-                         f"(осталось {max(0, ship_hp)}/{LEVIATHAN_SHIP_HP}).")
-        else:
-            lines.append(f"🌊 Удар по {bnames[lev_strike]} — ты это предвидел: блок выдержал, без урона.")
-        if ship_hp <= 0:
-            lines.append("\n💀 <b>Корабль выведен из боя!</b> Он сам плывёт к твоему острову — "
-                         "у берега появится кнопка «🔧 Ремонт» (2 часа). Абордаж до ремонта недоступен.")
-            _lev_sail_home(chat_id, user_key)
-        if lev["hp"] <= 0:
-            lines.append("\n🏆 <b>Левиафан повержен!</b>")
-        leviathan_save_to_github()
-        ships_save_to_github()
-        await query.message.edit_text("\n".join(lines), parse_mode="HTML")
+        text = _lev_attack_core(p["chat"], p["user"], p["blocks"], p["target"])
+        await query.message.edit_text(text, parse_mode="HTML")
 
 
 async def cmd_islandrepair(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
