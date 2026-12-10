@@ -1,0 +1,13 @@
+name: once-curl
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        required: true
+        type: string
+jobs:
+  curl:
+    runs-on: ubuntu-latest
+    steps:
+      - name: curl
+        run: curl -s --max-time 60 "${{ inputs.url }}"
