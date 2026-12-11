@@ -1707,6 +1707,147 @@ def klad_load_from_github() -> None:
         print(f"[paint_bot] klad: загружено {len(loaded)} чатов из Git", flush=True)
 
 
+# ---------- Созывы «Кто в игру?»: лобби по игре из кнопки «Сбор» ----------
+# Один автор — один активный созыв; живёт 10 минут; лимит записи 6 человек (включая автора).
+# Сообщение созыва закрепляется; блок автора снимается авто-истечением, ошибкой
+# «message not found» при правке карточки или кнопкой «Созвать заново».
+SUMMON_GAMES = {"Дурак": "🃏"}     # список игр созыва — расширяемый
+SUMMON_LIFE_SEC = 600              # жизнь созыва, 10 минут
+SUMMON_MAX_PLAYERS = 6             # включая автора
+SUMMON_FILE = "summons.json"
+
+# summons: {"chat|tid автора": {"chat", "tid", "name", "game",
+#           "players": [{"tid","name"}], "msg_id", "full_msg_id", "full", "ts"}}
+summons_state = {}
+summon_lock = threading.Lock()
+
+
+def summons_save_to_github() -> None:
+    # вызывать ТОЛЬКО вне summon_lock (plain Lock, внутри save будет дедлок)
+    _save_json_to_github(SUMMON_FILE, summons_state, summon_lock, "summons")
+
+
+def summons_load_from_github() -> None:
+    loaded = _load_json_from_github(SUMMON_FILE, "summons")
+    if loaded:
+        summons_state.update(loaded)
+        print(f"[paint_bot] summons: загружено {len(loaded)} созывов из Git", flush=True)
+
+
+def summon_text(s: dict) -> str:
+    """Карточка созыва: игра, счётчик и список записавшихся с тегами."""
+    g_emoji = SUMMON_GAMES.get(s["game"], "🎮")
+    n = len(s["players"])
+    lines = [
+        f"🎮 Кто в игру? (созыв от {tg_mention(s['tid'], s['name'])})",
+        "",
+        f"{g_emoji} {s['game']} ({n}/{SUMMON_MAX_PLAYERS}):",
+    ]
+    for p in s["players"]:
+        crown = " 👑" if p["tid"] == s["tid"] else ""
+        lines.append(f"• {tg_mention(p['tid'], p['name'])}{crown}")
+    if not s["players"]:
+        lines.append("— (пока никто)")
+    lines += ["", "➕ «Я в деле» — записаться, ➖ «Отмена» — выйти из списка"]
+    return "\n".join(lines)
+
+
+def summon_keyboard(key: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("➕ Я в деле", callback_data=f"sum:join:{key}"),
+         InlineKeyboardButton("➖ Отмена", callback_data=f"sum:leave:{key}")],
+        [InlineKeyboardButton("🔄 Обновить", callback_data=f"sum:bump:{key}"),
+         InlineKeyboardButton("🚪 Закрыть", callback_data=f"sum:close:{key}")],
+    ])
+
+
+def summon_drop(key: str) -> None:
+    """Снять созыв (снять блок автора) и сохранить. Только вне summon_lock."""
+    with summon_lock:
+        summons_state.pop(key, None)
+    summons_save_to_github()
+
+
+async def _sum_del_soon(bot, chat_id, msg_id, sec: int) -> None:
+    """Автоудаление служебного сообщения (например, с кнопкой «Созвать заново»)."""
+    await asyncio.sleep(sec)
+    try:
+        await bot.delete_message(chat_id, msg_id)
+    except Exception:
+        pass
+
+
+async def _sum_delete_msgs(bot, s: dict) -> None:
+    """Удалить сообщение созыва и сообщение «набор завершён», снять закреп."""
+    for mid in (s.get("msg_id"), s.get("full_msg_id")):
+        if not mid:
+            continue
+        try:
+            await bot.unpin_chat_message(s["chat"], message_id=mid)
+        except Exception:
+            pass
+    for mid in (s.get("msg_id"), s.get("full_msg_id")):
+        if not mid:
+            continue
+        try:
+            await bot.delete_message(s["chat"], mid)
+        except Exception:
+            pass
+
+
+async def _summon_create(query, context, key: str, chat_id: int) -> None:
+    """Опубликовать новый созыв за автора-нажавшего, закрепить."""
+    game = next(iter(SUMMON_GAMES))
+    pname = query.from_user.full_name or "игрок"
+    s = {"chat": chat_id, "tid": str(query.from_user.id), "name": pname, "game": game,
+         "players": [{"tid": str(query.from_user.id), "name": pname}],
+         "msg_id": None, "full_msg_id": None, "full": False, "ts": time.time()}
+    m = await context.bot.send_message(
+        chat_id, summon_text(s), parse_mode="HTML", reply_markup=summon_keyboard(key),
+        disable_web_page_preview=True)
+    s["msg_id"] = m.message_id
+    try:
+        await context.bot.pin_chat_message(chat_id, m.message_id, disable_notification=True)
+    except Exception as e:
+        print(f"[paint_bot] summons: pin не вышел: {e!r}", flush=True)
+    with summon_lock:
+        summons_state[key] = s
+    summons_save_to_github()
+    await query.answer("📣 Созыв опубликован!")
+
+
+async def _summon_edit_or_drop(context, s: dict, key: str) -> bool:
+    """Перерисовать карточку созыва; если сообщения нет (удалили в TG) — снять блок автора."""
+    try:
+        await context.bot.edit_message_text(
+            summon_text(s), chat_id=s["chat"], message_id=s["msg_id"],
+            parse_mode="HTML", reply_markup=summon_keyboard(key),
+            disable_web_page_preview=True)
+        return True
+    except BadRequest as e:
+        if "not found" in str(e).lower():
+            print(f"[paint_bot] summons: карточка {key} пропала — снимаю блок автора", flush=True)
+            summon_drop(key)
+            return False
+        raise
+
+
+async def summons_sweep_job(context) -> None:
+    """Автоудаление созывов по истечении SUMMON_LIFE_SEC (блоки снимаются тем же таймером)."""
+    now = time.time()
+    with summon_lock:
+        expired = [(k, s) for k, s in list(summons_state.items())
+                   if now - s.get("ts", 0) >= SUMMON_LIFE_SEC]
+    if not expired:
+        return
+    for k, s in expired:
+        await _sum_delete_msgs(context.bot, s)
+        with summon_lock:
+            summons_state.pop(k, None)
+    summons_save_to_github()
+    print(f"[paint_bot] summons: автоудалено {len(expired)} созывов", flush=True)
+
+
 # ---------- Корабли (Галеоны): верфь, плавание, абордаж и КНБ ----------
 SHIP_COST_WOOD = 10            # постройка Галеона на верфи — 10 дерева
 SHIP_SPEED_KM_PER_MIN = 5000.0 # скорость корабля
@@ -3781,7 +3922,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-11-2110"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-11-2152"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -4829,7 +4970,7 @@ GEO_HTML_PAGE = """<!DOCTYPE html>
 # ---------- Кольцевой буфер последних логов (читается через GET /geologs) ----------
 
 RECENT_LOGS: list[str] = []
-TGINFO_KEY = "sumai-tginfo-2026"  # ключ для служебного эндпоинта /tginfo
+TGINFO_KEY = "sumai-tginfo-59f0c2170cf04d9da9d6adde3574ac71"  # ключ для служебных эндпоинтов /tginfo, /callsum*; ротация 11.12.2026 (старый просочился)
 
 
 def logline(msg: str) -> None:
@@ -8439,6 +8580,164 @@ def dm_fail_reason(e) -> str:
     return "сбой доставки"
 
 
+async def on_sum_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Кнопки созыва: «Сбор» (новый созыв), запись/выход, поднять, закрыть, созвать заново."""
+    query = update.callback_query
+    parts = (query.data or "").split(":", 2)
+    if len(parts) < 2 or parts[0] != "sum":
+        await query.answer()
+        return
+    action = parts[1]
+    key = parts[2] if len(parts) > 2 else ""
+    tid = str(query.from_user.id)
+    chat_id = query.message.chat_id if query.message else None
+
+    if action == "menu":
+        # кнопка «Сбор» под /callsum — начать созыв от нажавшего
+        if chat_id is None:
+            await query.answer()
+            return
+        key = f"{chat_id}|{tid}"
+        with summon_lock:
+            active = summons_state.get(key)
+            left = int((active["ts"] + SUMMON_LIFE_SEC - time.time()) // 60) + 1 if active else 0
+        if active:
+            kb = InlineKeyboardMarkup([[
+                InlineKeyboardButton("🔄 Созвать заново", callback_data=f"sum:recreate:{key}")]])
+            m = await context.bot.send_message(
+                chat_id,
+                f"⚠️ {tg_mention(tid, query.from_user.full_name or 'игрок')}, у тебя уже есть "
+                f"активный созыв (истечёт через ~{left} мин). Если сообщение созыва удалили — "
+                "созови заново:",
+                parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
+            asyncio.get_running_loop().create_task(_sum_del_soon(context.bot, chat_id, m.message_id, 60))
+            await query.answer()
+            return
+        await _summon_create(query, context, key, chat_id)
+        return
+
+    if action == "recreate":
+        # автор с активным (возможно удалённым вручную) созывом пересоздаёт его
+        if chat_id is None or key != f"{chat_id}|{tid}":
+            await query.answer("Пересоздавать можно только свой созыв", show_alert=True)
+            return
+        with summon_lock:
+            s = summons_state.get(key)
+        if s:
+            await _sum_delete_msgs(context.bot, s)
+        summon_drop(key)
+        await _summon_create(query, context, key, chat_id)
+        return
+
+    if chat_id is None or not key:
+        await query.answer()
+        return
+
+    if action == "join":
+        with summon_lock:
+            s = summons_state.get(key)
+            if not s:
+                await query.answer("Созыв уже завершён", show_alert=True)
+                return
+            if any(p["tid"] == tid for p in s["players"]):
+                await query.answer("Ты уже в списке 🙂")
+                return
+            if len(s["players"]) >= SUMMON_MAX_PLAYERS:
+                await query.answer(
+                    f"Мест нет — набор завершён ({SUMMON_MAX_PLAYERS}/{SUMMON_MAX_PLAYERS})",
+                    show_alert=True)
+                return
+            s["players"].append({"tid": tid, "name": query.from_user.full_name or "игрок"})
+            became_full = len(s["players"]) >= SUMMON_MAX_PLAYERS and not s.get("full")
+            if became_full:
+                s["full"] = True
+        await query.answer(f"✅ Ты в игре: {s['game']}!")
+        if not await _summon_edit_or_drop(context, s, key):
+            return
+        if became_full:
+            fm = await context.bot.send_message(
+                s["chat"],
+                f"✅ {tg_mention(s['tid'], s['name'])}, набор на «{s['game']}» завершён: "
+                f"{SUMMON_MAX_PLAYERS}/{SUMMON_MAX_PLAYERS} — можно начинать!",
+                parse_mode="HTML", disable_web_page_preview=True)
+            with summon_lock:
+                cur = summons_state.get(key)
+                if cur:
+                    cur["full_msg_id"] = fm.message_id
+        summons_save_to_github()
+        return
+
+    if action == "leave":
+        with summon_lock:
+            s = summons_state.get(key)
+            if not s:
+                await query.answer("Созыв уже завершён", show_alert=True)
+                return
+            n0 = len(s["players"])
+            s["players"] = [p for p in s["players"] if p["tid"] != tid]
+            if len(s["players"]) == n0:
+                await query.answer("Тебя нет в списке")
+                return
+        await query.answer("Ты вышел из списка")
+        if await _summon_edit_or_drop(context, s, key):
+            summons_save_to_github()
+        return
+
+    if action == "bump":
+        with summon_lock:
+            s = summons_state.get(key)
+            if not s:
+                await query.answer("Созыв уже завершён", show_alert=True)
+                return
+            if s["tid"] != tid:
+                await query.answer("Поднимать может только автор созыва", show_alert=True)
+                return
+        # «Обновить» — поднять созыв новым сообщением (закреп в TG не уведомляет чат)
+        m = await context.bot.send_message(
+            chat_id, summon_text(s), parse_mode="HTML", reply_markup=summon_keyboard(key),
+            disable_web_page_preview=True)
+        old = s["msg_id"]
+        with summon_lock:
+            cur = summons_state.get(key)
+            if cur:
+                cur["msg_id"] = m.message_id
+        try:
+            await context.bot.delete_message(chat_id, old)
+        except Exception:
+            pass
+        try:
+            await context.bot.pin_chat_message(chat_id, m.message_id, disable_notification=True)
+        except Exception as e:
+            print(f"[paint_bot] summons: pin при поднятии не вышел: {e!r}", flush=True)
+        summons_save_to_github()
+        await query.answer("Созыв поднят 🔝")
+        return
+
+    if action == "close":
+        with summon_lock:
+            s = summons_state.get(key)
+            if not s:
+                await query.answer("Созыв уже завершён", show_alert=True)
+                return
+            if s["tid"] != tid:
+                await query.answer("Закрыть может только автор созыва", show_alert=True)
+                return
+        others = [p for p in s["players"] if p["tid"] != s["tid"]]
+        tags = ", ".join(tg_mention(p["tid"], p["name"]) for p in others)
+        g_emoji = SUMMON_GAMES.get(s["game"], "🎮")
+        txt = (f"🚪 Созыв на игру {g_emoji} «{s['game']}» от "
+               f"{tg_mention(s['tid'], s['name'])} закрыт."
+               + (f"\nЗаписавшиеся: {tags}" if tags else ""))
+        await context.bot.send_message(chat_id, txt, parse_mode="HTML",
+                                       disable_web_page_preview=True)
+        await _sum_delete_msgs(context.bot, s)
+        summon_drop(key)
+        await query.answer("Созыв закрыт")
+        return
+
+    await query.answer()
+
+
 async def on_game_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Выбор игры в меню: запускает игру с меткой типа; старую игру игрока завершает."""
     if not chat_allowed(update.effective_chat):
@@ -8883,7 +9182,10 @@ HELP_TEXT = (
     "3. Каждый игрок в ЛИЧКЕ со мной вводит /secret 1234 — своё число (противник его не увидит).\n"
     "4. Когда оба загадали, начинаем: ходы по очереди в группе — пиши ch1234.\n"
     "5. Кто первым угадал число соперника — победил!\n\n"
-    "Прервать игру — /stop, статистика — /stats."
+    "Прервать игру — /stop, статистика — /stats.\n\n"
+    "📣 Созыв «Кто в игру?»: по кнопке «Сбор» под /callsum — созыв на игру "
+    "(10 минут, до 6 человек). Записывайся кнопкой «Я в деле»; автор может "
+    "поднять созыв или закрыть его."
 )
 
 
@@ -8909,25 +9211,45 @@ async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def cmd_callsum(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """/callsum — страница вызова участников: галочки + текст, одно сообщение с упоминаниями."""
+    """/callsum — страница вызова участников: галочки + текст, одно сообщение с упоминаниями.
+    Ссылка с ключом выводится ТОЛЬКО в ЛС с ботом; в группе — только кнопка «Сбор»."""
     if str(update.effective_user.id) not in CALLSUM_ADMINS:
+        return
+    kb = InlineKeyboardMarkup([[
+        InlineKeyboardButton("📣 Сбор — кто в игру?", callback_data="sum:menu")]])
+    if update.effective_chat.type != "private":
+        await update.message.reply_text(
+            "📣 Созыв «Кто в игру?» — по кнопке ниже (страница вызова участников доступна "
+            "в личке с ботом):",
+            reply_markup=kb)
         return
     await update.message.reply_text(
         "📝 Страница вызова участников (ссылка с секретным ключом — только для тебя):\n"
         f"{APP_URL}/callsum?key={TGINFO_KEY}\n\n"
         "Отметь галочками участников «Другого измерения», напиши текст — бот отправит "
-        "одно сообщение в чат, где все отмеченные получат упоминание.")
+        "одно сообщение в чат, где все отмеченные получат упоминание.",
+        reply_markup=kb)
 
 
 async def cmd_callsum2(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """/callsum2 — то же, но рассылка с упоминаниями идёт в «Песочницу»."""
+    """/callsum2 — то же, но рассылка с упоминаниями идёт в «Песочницу».
+    Ссылка с ключом — только в ЛС; в группе только кнопка «Сбор»."""
     if str(update.effective_user.id) not in CALLSUM_ADMINS:
+        return
+    kb = InlineKeyboardMarkup([[
+        InlineKeyboardButton("📣 Сбор — кто в игру?", callback_data="sum:menu")]])
+    if update.effective_chat.type != "private":
+        await update.message.reply_text(
+            "📣 Созыв «Кто в игру?» — по кнопке ниже (страница вызова участников доступна "
+            "в личке с ботом):",
+            reply_markup=kb)
         return
     await update.message.reply_text(
         "📝 Страница вызова участников Песочницы (ссылка с секретным ключом — только для тебя):\n"
         f"{APP_URL}/callsum2?key={TGINFO_KEY}\n\n"
         "Отметь галочками участников, напиши текст — бот отправит одно сообщение "
-        "в «Песочницу», где все отмеченные получат упоминание.")
+        "в «Песочницу», где все отмеченные получат упоминание.",
+        reply_markup=kb)
 
 
 async def cmd_klad(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -11100,6 +11422,7 @@ def main() -> None:
     sifa_load_from_github()
     walker_load_from_github()
     klad_load_from_github()
+    summons_load_from_github()
     anon_load_from_github()
     mirror_all_load_from_github()
     bc_restore_timers = bc_load_from_github()
@@ -11179,6 +11502,7 @@ def main() -> None:
     # вход/выход участников «Другого измерения» — список /callsum всегда актуален
     app.add_handler(ChatMemberHandler(on_chat_member, ChatMemberHandler.CHAT_MEMBER))
     app.add_handler(CallbackQueryHandler(on_game_menu, pattern="^game:"))
+    app.add_handler(CallbackQueryHandler(on_sum_callback, pattern="^sum:"))
     app.add_handler(CallbackQueryHandler(on_market_addr_add, pattern="^maddr:add:"))
     app.add_handler(CallbackQueryHandler(on_gift_callback, pattern="^gift:"))
     app.add_handler(CallbackQueryHandler(on_lev_callback, pattern="^lev:blk:|^lev:tgt:|^lev:go$|^lev:cancel$"))
@@ -11245,6 +11569,7 @@ def main() -> None:
     app.job_queue.run_repeating(klad_sweep_job, interval=3600.0, first=300.0)
     # левиафан: рейды, док-ремонты, ярость
     app.job_queue.run_repeating(leviathan_sweep_job, interval=60.0, first=40.0)
+    app.job_queue.run_repeating(summons_sweep_job, interval=60.0, first=30.0)
     # автоудаление уведомлений (шторм/метеорит/письма) — список в meteor.json, переживает рестарты
     app.job_queue.run_repeating(pending_deletes_job, interval=60.0, first=30.0)
     # «Быки и коровы»: таймеры истечения вызовов, переживших рестарт (Job не сериализуется)
