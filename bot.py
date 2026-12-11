@@ -175,6 +175,8 @@ GIFT_PICS = ["🍆💦", "🍑🔥", "🥵💋", "🍌😏", "🫦🌶️", "�
 islands_state = {}
 ISLAND_FILE = "islands.json"
 ISLAND_COST_ZP = 10             # стоимость острова, единиц ЗвезднойПыли
+ISLAND_RENAME_COST_DIAMONDS = 5 # переименование острова, 💎 измиров с метки владельца
+ISLAND_NAME_MAX = 30            # макс. длина названия: максимум из текущих названий (11.12.2026)
 ISLAND_MAX_LEVEL = 10
 ISLAND_XP_PER_LEVEL = 3         # уровень = 1 + xp // 3 (замок — с 21 опыта)
 ISLAND_POOP_PER_DAY = 5         # какашек-удобрений в сутки на остров (1 какашка = +1 опыт)
@@ -3779,7 +3781,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-11-2056"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-11-2110"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -6079,7 +6081,7 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         if url.path in ("/islandbuy", "/islandinvite", "/islandleave",
                         "/islandbuild", "/islandpoop", "/islanddel", "/islandrock",
-                        "/islandstorm", "/islandkick",
+                        "/islandstorm", "/islandkick", "/islandrename",
                         "/shipbuild", "/shipnav", "/shipboard", "/shipready", "/shippick",
                         "/shipduelseen", "/shiprepair", "/levact"):
             self._handle_island_post(url)
@@ -7255,6 +7257,8 @@ class AppHandler(BaseHTTPRequestHandler):
             self._island_poop(url)
         elif url.path == "/islanddel":
             self._island_del(url)
+        elif url.path == "/islandrename":
+            self._island_rename(url)
         elif url.path == "/islandrock":
             self._island_rock(url)
         elif url.path == "/islandstorm":
@@ -7812,6 +7816,48 @@ class AppHandler(BaseHTTPRequestHandler):
         except Exception as e:
             print(f"[paint_bot] уведомление об острове не ушло: {e!r}", flush=True)
         self._json_response(200, {"name": isl_name, "balance": balance})
+
+    def _island_rename(self, url):
+        """Переименовать свой остров за 💎 измиры (владелец или совладелец).
+        Списание — с метки переименующего."""
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            chat_id = int(payload["chat"])
+            user = str(payload["user"])[:64]
+            new_name = (str(payload.get("new_name", ""))[:ISLAND_NAME_MAX]).strip()
+        except Exception:
+            self._json_response(400, {"error": "bad request"})
+            return
+        if not user:
+            self._json_response(400, {"error": "bad request"})
+            return
+        if not new_name:
+            self._json_response(400, {"error": f"пустое название (до {ISLAND_NAME_MAX} символов)"})
+            return
+        name = str(payload.get("name", ""))[:64]
+        with geo_lock:
+            isl = island_of(chat_id, user, name)
+            if isl is None:
+                self._json_response(404, {"error": "у тебя нет острова"})
+                return
+            if isl["name"] == new_name:
+                self._json_response(409, {"error": "остров уже так называется"})
+                return
+            mkey = resolve_marker_key(chat_id, user, name)
+            marker = geo_state.get(chat_id, {}).get(mkey) or {} if mkey else {}
+            have = marker.get("diamonds", 0)
+            if have < ISLAND_RENAME_COST_DIAMONDS:
+                self._json_response(403, {"error":
+                    f"нужно {ISLAND_RENAME_COST_DIAMONDS} 💎 измир(а), а у тебя {have}"})
+                return
+            marker["diamonds"] = have - ISLAND_RENAME_COST_DIAMONDS
+            old_name = isl["name"]
+            isl["name"] = new_name
+            islands_save_to_github()
+            geo_save_to_github()
+        logline(f"200 /islandrename chat={chat_id} user={user!r} {old_name!r} -> {new_name!r}")
+        self._json_response(200, {"name": new_name, "diamonds": marker["diamonds"]})
 
     def _island_invite(self, url):
         """Владелец зовёт гостя: самолёт летит ЗА ним, потом везёт на остров."""
