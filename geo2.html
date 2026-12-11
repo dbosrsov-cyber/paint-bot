@@ -364,6 +364,25 @@
   <button id="islandYes">Да</button>
   <button id="islandNo" style="background:var(--hint);">Нет</button>
 </div>
+<div id="islandRenameModal" class="modal" style="display:none;">
+  <div class="modal-card">
+    <b style="font-size:17px;">✏️ Название острова</b>
+    <div id="renameForm" style="display:flex;flex-direction:column;gap:8px;margin-top:12px;">
+      <input id="islandRenameInput" maxlength="30" placeholder="Новое название (до 30 символов)">
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button id="renameSubmitBtn">Изменить</button>
+        <button class="btn-cancel" onclick="closeIslandRename()">Отмена</button>
+      </div>
+    </div>
+    <div id="renameConfirm" style="display:none;flex-direction:column;gap:8px;margin-top:12px;">
+      <span style="font-size:14px;">Хотите изменить название острова на «<b id="renameNewName"></b>» за 5 💎 измиров?</span>
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button onclick="confirmIslandRename()">Да</button>
+        <button class="btn-cancel" onclick="cancelIslandRename()">Назад</button>
+      </div>
+    </div>
+  </div>
+</div>
 <div class="bar" id="letterBar" style="display:none;">
   <input id="letterText" placeholder="Текст письма (до 500 символов)" maxlength="500" style="flex:2;">
   <button id="letterSend">Отправить</button>
@@ -412,6 +431,7 @@
     <b>🏝️ Острова и Галеоны</b>
     <ul>
       <li>🏝️ Купить остров: строить постройки, приглашать гостей, получать сувениры</li>
+      <li>✏️ Смена названия острова — 5 💎 измиров (карандаш в карточке острова)</li>
       <li>⚓ Верфь (3 ур.) строит Галеоны — абордаж и морские бои в КНБ до 3 побед</li>
       <li>⛵ Галеон плывёт только по воде и сам огибает сушу — цель ставь на воде; если водного пути нет, курс не примется</li>
       <li>🎪 Морской Рынок: захвати его (предварительно потопив галеон владельца!) и меняй 10 эмодзи подарков Кита (5 пар) на +1 ☄️ +1 🪵 +1 💩 +1 💎</li>
@@ -1443,6 +1463,10 @@
         ? '<button onclick="delIsland()" title="Удалить остров" style="background:#c0392b;padding:0 7px;font-size:14px;">🗑</button> '
         : '')
       + '<span style="font-size:22px">🏝️</span> <b>' + escapeHtml(isl.name) + '</b>'
+      + (isl.mine
+        ? ' <span onclick="openIslandRename()" style="cursor:pointer;font-size:14px;"'
+          + ' title="Изменить название (5 💎 измиров)">✏️</span>'
+        : '')
       + '<br>владелец: ' + escapeHtml(isl.owner_name)
       + '<br>уровень: <b>' + isl.level + '</b> (' + isl.xp + ' опыта) • гостей побывало: '
       + isl.visits
@@ -2093,6 +2117,51 @@
       load();
     } else {
       status('⚠️ ' + (data.error || 'не получилось купить остров'));
+    }
+  };
+
+  // ---------- Переименование острова (5 💎 измиров) ----------
+  let renameConfirmName = '';
+  window.openIslandRename = () => {
+    const isl = (lastIslands || []).find(i => i.mine);
+    if (!isl) return;
+    const inp = document.getElementById('islandRenameInput');
+    inp.value = isl.name;
+    inp.setAttribute('maxlength', '30');
+    document.getElementById('renameConfirm').style.display = 'none';
+    document.getElementById('renameForm').style.display = 'flex';
+    document.getElementById('islandRenameModal').style.display = 'flex';
+    setTimeout(() => inp.focus(), 50);
+  };
+  window.closeIslandRename = () => {
+    document.getElementById('islandRenameModal').style.display = 'none';
+  };
+  window.submitIslandRename = () => {
+    const inp = document.getElementById('islandRenameInput');
+    const newName = (inp.value || '').trim();
+    if (!newName) { status('⚠️ Название не может быть пустым'); return; }
+    renameConfirmName = newName;
+    document.getElementById('renameNewName').textContent = newName;
+    document.getElementById('renameForm').style.display = 'none';
+    document.getElementById('renameConfirm').style.display = 'flex';
+  };
+  window.cancelIslandRename = () => {
+    document.getElementById('renameConfirm').style.display = 'none';
+    document.getElementById('renameForm').style.display = 'flex';
+  };
+  window.confirmIslandRename = async () => {
+    document.getElementById('islandRenameModal').style.display = 'none';
+    const r = await fetch('/islandrename', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({chat: chat, user: myKey(), name: userName(),
+                            new_name: renameConfirmName})
+    });
+    const data = await r.json().catch(() => ({}));
+    if (r.ok) {
+      status('🏝️ Остров переименован: «' + data.name + '»! 💎 измиров осталось: ' + data.diamonds);
+      load();
+    } else {
+      status('⚠️ ' + (data.error || 'не получилось переименовать остров'));
     }
   };
   window.startIslandInvite = (owner) => {
@@ -3372,6 +3441,11 @@
   const islandBar = document.getElementById('islandBar');
   document.getElementById('islandYes').onclick = () => { islandBar.style.display = 'none'; buyIsland(); };
   document.getElementById('islandNo').onclick = () => { islandBar.style.display = 'none'; };
+  document.getElementById('renameSubmitBtn').onclick = () => submitIslandRename();
+  document.getElementById('islandRenameInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') submitIslandRename();
+    if (e.key === 'Escape') closeIslandRename();
+  });
   document.getElementById('islandBuyBtn').onclick = () => {
     const myIsl = (lastIslands || []).find(i => (i.owners || [i.owner]).indexOf(myKey()) >= 0);
     if (myIsl) {
