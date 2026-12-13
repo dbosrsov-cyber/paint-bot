@@ -3985,7 +3985,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-13-1438"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-13-1444"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -8693,7 +8693,8 @@ async def on_sum_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
 
     if action == "var":
-        # «Переводной»/«Подкидной»: от лица автора — сообщение в чат «Переводной 0 X»
+        # «Переводной»/«Подкидной»: сообщение от лица автора (с его тегом) + созыв
+        # завершается так же, как по кнопке «Закрыть»
         try:
             _, _, variant, key = query.data.split(":", 3)
         except ValueError:
@@ -8708,8 +8709,22 @@ async def on_sum_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 await query.answer("Созыв уже завершён", show_alert=True)
                 return
             n = len(s["players"])
-        await context.bot.send_message(chat_id, f"{variant.capitalize()} 0 {n}")
-        await query.answer(f"{variant.capitalize()} 0 {n} — в чат!")
+        vname = variant.capitalize()
+        # сообщение «от автора»: начинаем с его тега — в чате видно, кто объявил
+        await context.bot.send_message(
+            chat_id, f"{tg_mention(s['tid'], s['name'])}: {vname} 0 {n}",
+            parse_mode="HTML", disable_web_page_preview=True)
+        others = [p for p in s["players"] if p["tid"] != s["tid"]]
+        tags = ", ".join(tg_mention(p["tid"], p["name"]) for p in others)
+        g_emoji = SUMMON_GAMES.get(s["game"], "🎮")
+        txt = (f"🚪 Созыв на игру {g_emoji} «{s['game']}» ({vname}) от "
+               f"{tg_mention(s['tid'], s['name'])} закрыт."
+               + (f"\nЗаписавшиеся: {tags}" if tags else ""))
+        await context.bot.send_message(chat_id, txt, parse_mode="HTML",
+                                       disable_web_page_preview=True)
+        await _sum_delete_msgs(context.bot, s)
+        summon_drop(key)
+        await query.answer(f"{vname} 0 {n} — созыв закрыт!")
         return
 
     if chat_id is None or not key:
