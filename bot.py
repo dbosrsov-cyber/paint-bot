@@ -249,9 +249,61 @@ def geo_github_request(method: str, filename: str, extra_headers: dict | None = 
     )
 
 
+# ---------- Защита data-репо от гонки двух инстансов бота ----------
+# Фон: 09-11.12.2026 при overlap инстансов (Render запустил новый, не убив старый —
+# конфликт getUpdates) старый инстанс перезаписывал meteor.json своим состоянием,
+# потерявшим чужие балансы (Dasha −30 ЗП). Лечение: единственный писатель.
+# instance_lock.json в data-репо: {"i": INSTANCE_ID, "ts": epoch}.
+# Инстанс пишет data ТОЛЬКО если лок его или протух (holder не отбивался > STALE сек).
+DATA_LOCK_FILE = "instance_lock.json"
+DATA_LOCK_STALE_SEC = 180            # heartbeat раз в 60 с; 3 цикла на сетевые задержки
+INSTANCE_ID = uuid.uuid4().hex[:12]  # id этого процесса (меняется при рестарте)
+
+
+def _claim_data_write(label: str) -> bool:
+    """Проверить instance-лок и (если можно) занять/продлить его. True — писать можно.
+    Чужой живой инстанс блокирует запись (fail-close); при сбое чтения лока — fail-open
+    (не замораживаем игру из-за сети)."""
+    now = time.time()
+    lock_sha = None
+    holder, ts = None, 0.0
+    try:
+        cur = json.load(urllib.request.urlopen(
+            geo_github_request("GET", DATA_LOCK_FILE), timeout=15))
+        payload = json.loads(base64.b64decode(cur["content"]).decode())
+        holder = payload.get("i")
+        ts = float(payload.get("ts", 0))
+        lock_sha = cur["sha"]
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise  # файла ещё нет — пишем без sha
+    except Exception as e:
+        print(f"[paint_bot] data-lock: не прочитали лок ({e!r}) — пишем как раньше [{label}]", flush=True)
+        return True
+    if holder != INSTANCE_ID and now - ts < DATA_LOCK_STALE_SEC:
+        print(f"[paint_bot] SAVE BLOCKED: data-репо держит инстанс {holder} "
+              f"({int(now - ts)} с назад) — пропускаем [{label}]", flush=True)
+        return False
+    body = {
+        "message": f"lock: {INSTANCE_ID}",
+        "content": base64.b64encode(
+            json.dumps({"i": INSTANCE_ID, "ts": now}).encode()).decode(),
+    }
+    if lock_sha:
+        body["sha"] = lock_sha
+    req = geo_github_request("PUT", DATA_LOCK_FILE, {"Content-Type": "application/json"})
+    req.data = json.dumps(body).encode("utf-8")
+    urllib.request.urlopen(req, timeout=15).read()
+    if holder and holder != INSTANCE_ID:
+        print(f"[paint_bot] data-lock: инстанс {holder} протух — берём лок себе [{label}]", flush=True)
+    return True
+
+
 def _save_json_to_github(filename: str, state: dict, lock: threading.Lock, label: str) -> bool:
     """Сохранить JSON в paint-bot-data. Вернуть True при успехе (для ретраев в бэкапе)."""
     if not geo_token():
+        return False
+    if not _claim_data_write(label):
         return False
     try:
         with lock:
@@ -1846,6 +1898,15 @@ async def summons_sweep_job(context) -> None:
             summons_state.pop(k, None)
     summons_save_to_github()
     print(f"[paint_bot] summons: автоудалено {len(expired)} созывов", flush=True)
+
+
+async def data_lock_heartbeat_job(context) -> None:
+    """Heartbeat data-лока: продлеваем, если держим или держатель протух;
+    чужой живой инстанс — не трогаем (запись и так заблокирована)."""
+    try:
+        _claim_data_write("heartbeat")
+    except Exception as e:
+        print(f"[paint_bot] data-lock heartbeat: {e!r}", flush=True)
 
 
 # ---------- Корабли (Галеоны): верфь, плавание, абордаж и КНБ ----------
@@ -3922,7 +3983,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-13-1422"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-13-1433"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -11567,6 +11628,7 @@ def main() -> None:
     # левиафан: рейды, док-ремонты, ярость
     app.job_queue.run_repeating(leviathan_sweep_job, interval=60.0, first=40.0)
     app.job_queue.run_repeating(summons_sweep_job, interval=60.0, first=30.0)
+    app.job_queue.run_repeating(data_lock_heartbeat_job, interval=60.0, first=20.0)
     # автоудаление уведомлений (шторм/метеорит/письма) — список в meteor.json, переживает рестарты
     app.job_queue.run_repeating(pending_deletes_job, interval=60.0, first=30.0)
     # «Быки и коровы»: таймеры истечения вызовов, переживших рестарт (Job не сериализуется)
