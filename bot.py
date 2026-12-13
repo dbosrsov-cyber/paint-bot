@@ -24,6 +24,10 @@ import urllib.request
 
 from PIL import Image
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, MessageEntity, Update, WebAppInfo
+try:
+    from telegram import CopyTextButton
+except ImportError:  # PTB < 21.6 (Bot API 7.10): кнопки-копия недоступны
+    CopyTextButton = None
 from telegram.error import BadRequest, Forbidden
 try:
     from telegram.error import RetryAfter  # HTTP 429 от Telegram API
@@ -1804,15 +1808,24 @@ def summon_text(s: dict) -> str:
     return "\n".join(lines)
 
 
-def summon_keyboard(key: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([
+def summon_keyboard(key: str, n_players: int = 0) -> InlineKeyboardMarkup:
+    """Клавиатура созыва. «Переводной/Подкидной» — кнопки-копия (Bot API 7.10):
+    быстрый набор текста в буфер — игрок сам вставляет и отправляет в чат,
+    поэтому объявление идёт строго от него (бот так отправлять не может)."""
+    rows = [
         [InlineKeyboardButton("➕ Я в деле", callback_data=f"sum:join:{key}"),
          InlineKeyboardButton("➖ Отмена", callback_data=f"sum:leave:{key}")],
         [InlineKeyboardButton("🔄 Обновить", callback_data=f"sum:bump:{key}"),
          InlineKeyboardButton("🚪 Закрыть", callback_data=f"sum:close:{key}")],
-        [InlineKeyboardButton("Переводной", callback_data=f"sum:var:переводной:{key}"),
-         InlineKeyboardButton("Подкидной", callback_data=f"sum:var:подкидной:{key}")],
-    ])
+    ]
+    if CopyTextButton is not None:
+        rows.append([
+            InlineKeyboardButton(f"📋 Переводной 0 {n_players}",
+                                 copy_text=CopyTextButton(text=f"Переводной 0 {n_players}")),
+            InlineKeyboardButton(f"📋 Подкидной 0 {n_players}",
+                                 copy_text=CopyTextButton(text=f"Подкидной 0 {n_players}")),
+        ])
+    return InlineKeyboardMarkup(rows)
 
 
 def summon_drop(key: str) -> None:
@@ -1857,7 +1870,8 @@ async def _summon_create(query, context, key: str, chat_id: int) -> None:
          "players": [{"tid": str(query.from_user.id), "name": pname}],
          "msg_id": None, "full_msg_id": None, "full": False, "ts": time.time()}
     m = await context.bot.send_message(
-        chat_id, summon_text(s), parse_mode="HTML", reply_markup=summon_keyboard(key),
+        chat_id, summon_text(s), parse_mode="HTML",
+        reply_markup=summon_keyboard(key, len(s["players"])),
         disable_web_page_preview=True)
     s["msg_id"] = m.message_id
     try:
@@ -1875,7 +1889,7 @@ async def _summon_edit_or_drop(context, s: dict, key: str) -> bool:
     try:
         await context.bot.edit_message_text(
             summon_text(s), chat_id=s["chat"], message_id=s["msg_id"],
-            parse_mode="HTML", reply_markup=summon_keyboard(key),
+            parse_mode="HTML", reply_markup=summon_keyboard(key, len(s["players"])),
             disable_web_page_preview=True)
         return True
     except BadRequest as e:
@@ -3985,7 +3999,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-13-1444"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-13-1521"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -8692,41 +8706,6 @@ async def on_sum_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await _summon_create(query, context, key, chat_id)
         return
 
-    if action == "var":
-        # «Переводной»/«Подкидной»: сообщение от лица автора (с его тегом) + созыв
-        # завершается так же, как по кнопке «Закрыть»
-        try:
-            _, _, variant, key = query.data.split(":", 3)
-        except ValueError:
-            await query.answer()
-            return
-        if chat_id is None or key != f"{chat_id}|{tid}":
-            await query.answer("Вариант дурака может объявить только автор созыва", show_alert=True)
-            return
-        with summon_lock:
-            s = summons_state.get(key)
-            if not s:
-                await query.answer("Созыв уже завершён", show_alert=True)
-                return
-            n = len(s["players"])
-        vname = variant.capitalize()
-        # сообщение «от автора»: начинаем с его тега — в чате видно, кто объявил
-        await context.bot.send_message(
-            chat_id, f"{tg_mention(s['tid'], s['name'])}: {vname} 0 {n}",
-            parse_mode="HTML", disable_web_page_preview=True)
-        others = [p for p in s["players"] if p["tid"] != s["tid"]]
-        tags = ", ".join(tg_mention(p["tid"], p["name"]) for p in others)
-        g_emoji = SUMMON_GAMES.get(s["game"], "🎮")
-        txt = (f"🚪 Созыв на игру {g_emoji} «{s['game']}» ({vname}) от "
-               f"{tg_mention(s['tid'], s['name'])} закрыт."
-               + (f"\nЗаписавшиеся: {tags}" if tags else ""))
-        await context.bot.send_message(chat_id, txt, parse_mode="HTML",
-                                       disable_web_page_preview=True)
-        await _sum_delete_msgs(context.bot, s)
-        summon_drop(key)
-        await query.answer(f"{vname} 0 {n} — созыв закрыт!")
-        return
-
     if chat_id is None or not key:
         await query.answer()
         return
@@ -8792,7 +8771,8 @@ async def on_sum_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 return
         # «Обновить» — поднять созыв новым сообщением (закреп в TG не уведомляет чат)
         m = await context.bot.send_message(
-            chat_id, summon_text(s), parse_mode="HTML", reply_markup=summon_keyboard(key),
+            chat_id, summon_text(s), parse_mode="HTML",
+            reply_markup=summon_keyboard(key, len(s["players"])),
             disable_web_page_preview=True)
         old = s["msg_id"]
         with summon_lock:
