@@ -3999,7 +3999,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-18-1402"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-19-2101"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -11097,6 +11097,12 @@ def _lev_finish(chat_id: int, lev: dict, victory: bool) -> None:
     # сначала закрываем рейд — даже если уведомление не уйдёт, свип не повторит награды
     meta = leviathan_state["raids"].setdefault(str(chat_id), {"count": lev.get("raid_no", 0)})
     meta["next_ts"] = time.time() + LEVIATHAN_INTERVAL_SEC
+    # статистика рейда сохраняется в график чата (история последних 10 боёв)
+    hist = meta.setdefault("history", [])
+    hist.append({"raid": lev.get("raid_no", 0), "victory": bool(victory),
+                 "dmg": dict(lev.get("dmg", {})), "hp_left": lev.get("hp", 0),
+                 "ts": time.time()})
+    del hist[:-10]
     leviathan_state["active"].pop(str(chat_id), None)
     leviathan_save_to_github()
     try:
@@ -11104,8 +11110,31 @@ def _lev_finish(chat_id: int, lev: dict, victory: bool) -> None:
             _lev_victory(chat_id, lev)
         else:
             _lev_strike(chat_id, lev)
+        _lev_raid_stats(chat_id, lev, victory)
     except Exception as e:
         print(f"[paint_bot] lev finish notify error: {e!r}", flush=True)
+
+
+def _lev_raid_stats(chat_id: int, lev: dict, victory: bool) -> None:
+    """Сводка рейда в чат: кто сколько урона нанёс. Базовый удар — 8 HP."""
+    dmg = lev.get("dmg") or {}
+    if not dmg:
+        return
+    rows = sorted(dmg.items(), key=lambda kv: kv[1], reverse=True)
+    total = sum(dmg.values())
+    medals = ("🥇", "🥈", "🥉")
+    lines = []
+    for i, (who, d) in enumerate(rows):
+        hits = max(1, round(d / 8))
+        medal = medals[i] if i < 3 else "▫️"
+        lines.append(f"{medal} <b>{who}</b> — {d} урона ({hits} ударов)")
+    result = ("🎉 Левиафан отправлен на дно!" if victory else
+              f"🌊 Левиафан ушёл мстить: недобито {lev.get('hp', 0)} HP.")
+    tg_send_message_id(chat_id,
+                       f"📊 <b>Статистика рейда №{lev.get('raid_no', '?')} с Левиафаном</b>\n"
+                       f"{result}\n" + "\n".join(lines) +
+                       f"\n\nВсего нанесено {total} урона.",
+                       html_mode=True)
 
 
 def _lev_sail_home(chat_id: int, shipuser: str) -> None:
