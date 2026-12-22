@@ -3999,7 +3999,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-19-2101"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-22-1322"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -8634,6 +8634,58 @@ async def cmd_geo2(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                                         + dm_fail_reason(dm_err) + ". Сначала /startsum")
 
 
+# ---------- /bookPMS: книга «Панда и Маленький Дракон» (стр. 1..50) ----------
+BOOK_PMS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "book_pms")
+_book_pms_pages = None
+
+
+def book_pms_pages() -> list:
+    """Тексты страниц книги из book_pms/pages.json (рядом с bot.py)."""
+    global _book_pms_pages
+    if _book_pms_pages is None:
+        try:
+            data = json.load(io.open(os.path.join(BOOK_PMS_DIR, "pages.json"),
+                                     encoding="utf-8"))
+            _book_pms_pages = [str(t) for t in data.get("pages", [])]
+        except Exception as e:
+            print(f"[paint_bot] book_pms pages.json не прочитан: {e!r}", flush=True)
+            _book_pms_pages = []
+    return _book_pms_pages
+
+
+async def cmd_bookpms(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/bookPMS [N] — страница книги «Панда и Маленький Дракон» с иллюстрацией.
+    Пока доступна СТРОГО в Песочнице (GEO2_CHAT_ID); без числа — случайная страница."""
+    chat = update.effective_chat
+    if chat is None or chat.type == "private" or chat.id != GEO2_CHAT_ID:
+        await update.message.reply_text("📖 Книга пока доступна только в чате «Песочница» 🙂")
+        return
+    pages = book_pms_pages()
+    if not pages:
+        await update.message.reply_text("📖 Книга пока недоступна, загляните позже.")
+        return
+    n = 0
+    if context.args:
+        try:
+            n = int(context.args[0])
+        except (ValueError, TypeError):
+            n = 0
+        if not 1 <= n <= len(pages):
+            await update.message.reply_text(
+                f"Страницы с 1 по {len(pages)}. Например: /bookPMS 7")
+            return
+    if not n:
+        n = random.randint(1, len(pages))
+    caption = f"📖 «Панда и Маленький Дракон» · стр. {n}/{len(pages)}\n\n{pages[n - 1]}"
+    img_path = os.path.join(BOOK_PMS_DIR, "img", f"p{n:02d}.png")
+    try:
+        with open(img_path, "rb") as f:
+            await update.message.reply_photo(photo=f, caption=caption)
+    except Exception as e:
+        logline(f"bookPMS: фото не ушло ({e!r}) — текстом")
+        await update.message.reply_text(caption)
+
+
 async def dm_game_button(context: ContextTypes.DEFAULT_TYPE, user_id: int, text: str, keyboard):
     """Кнопки WebApp Telegram разрешает только в личке — в группах шлём кнопку в ЛС игроку.
     Возвращает (доставлено, причина_отказа) — причину пишем в лог и показываем в чате."""
@@ -11601,6 +11653,7 @@ def main() -> None:
     app.add_handler(CommandHandler("gifts", _pm_dm_notice(cmd_gifts, "gifts")))
     app.add_handler(CommandHandler("raid", _pm_dm_notice(cmd_levraid, "raid")))
     app.add_handler(CommandHandler("islandrepair", _pm_dm_notice(cmd_islandrepair, "islandrepair")))
+    app.add_handler(CommandHandler("bookPMS", cmd_bookpms))
     app.add_handler(CommandHandler("skeleton", _pm_dm_notice(cmd_skeleton, "skeleton")))
     app.add_handler(CommandHandler("delpointgeo", _pm_dm_notice(cmd_delpointgeo, "delpointgeo")))
     # вход/выход участников «Другого измерения» — список /callsum всегда актуален
