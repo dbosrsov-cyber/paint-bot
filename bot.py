@@ -4164,7 +4164,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-22-2210"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-22-2235"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -9504,6 +9504,44 @@ async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(HELP_TEXT)
 
 
+COMMANDS_SUM_TEXT = """📜 <b>Команды бота</b>
+
+🎮 <b>Игры и дуэли</b>
+/startsum — общая: меню выбора игры
+/playsum @username — дуэль «Быки и коровы»: вызвать игрока в группе
+/secret 1234 (в личке) — дуэль «Быки и коровы»: загадать число
+/stop — общая: завершить игру (при нескольких активных — выбор кнопками)
+/stats — общая: статистика игрока
+/klad — игра «Кладоискатель»: загадка, подсказки, тепло/холодно
+
+📣 <b>Созывы</b>
+/callsum — созыв «Кто в игру?» по игре из кнопки «Сбор» (сейчас «Дурак»)
+
+🗺 <b>GEO (ГеографияЧата 2.0)</b>
+/geo2 — вход в игру ГЕО (карта, острова, корабли)
+/islandrepair (в личке) — починка полуразрушенных сооружений острова за 25% стоимости
+/skeleton (в личке) — собрать Скелет Левиафана при наличии всех 10 частей на острове
+
+🎁 <b>Подарки</b>
+/gift (в личке) — анонимный подарок: получатель, маркетплейс, код, срок
+/gifts — в чате: публичная сводка статусов; в ЛС: мои отправленные и полученные
+
+⚙️ <b>Сервисные</b>
+/helpsum — справка
+/myid — показать свой Telegram ID
+/marketdel (в группе) — удалить свои адреса WB/OZON из чата
+/anonON, /anonOFF — любой пользователь в ЛС с ботом: анонимный режим вкл/выкл
+/anonstart, /anonstop — только админам анонимного режима (Юля, Андрей, ПМ)"""
+
+
+async def cmd_commandsum(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/commandsum — список команд бота (редакция)."""
+    if not chat_allowed(update.effective_chat):
+        return
+    remember_user(update.effective_user)
+    await update.message.reply_text(COMMANDS_SUM_TEXT, parse_mode="HTML")
+
+
 async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """/stats — статистика игрока."""
     if not chat_allowed(update.effective_chat):
@@ -11807,6 +11845,7 @@ def main() -> None:
     app.add_handler(CommandHandler("callsum", _pm_dm_notice(cmd_callsum, "callsum")))
     app.add_handler(CommandHandler("callsum2", _pm_dm_notice(cmd_callsum2, "callsum2")))
     app.add_handler(CommandHandler("helpsum", _pm_dm_notice(cmd_help, "helpsum")))
+    app.add_handler(CommandHandler("commandsum", _pm_dm_notice(cmd_commandsum, "commandsum")))
     app.add_handler(CommandHandler("myid", _pm_dm_notice(cmd_myid, "myid")))
     # служебный переключатель зеркала чата: срабатывает строго в ЛС владельца,
     # посторонним молчит — регистрируем без всяких пометок и уведомлений
