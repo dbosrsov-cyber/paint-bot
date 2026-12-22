@@ -1916,6 +1916,171 @@ async def summons_sweep_job(context) -> None:
     print(f"[paint_bot] summons: автоудалено {len(expired)} созывов", flush=True)
 
 
+# ---------- /present: рулетка подарков (строго Песочница, только ПМ и Sumai) ----------
+# Каждое вращение гарантированно останавливается на одном из трёх призов;
+# выпавший приз больше не выпадает; после всех трёх — «три попытки потрачены».
+PRESENT_ALLOWED_TIDS = {"769828689": "ПМ", "8668538137": "Sumai"}
+PRESENT_PRIZES = ["📖 Книга", "🎬 Видео-Открытка", "🎙 Голосовое поздравление"]
+PRESENT_LURES = ["✈️ Самолет", "🚗 Машина", "🏡 Вилла"]
+PRESENT_FILE = "presents.json"
+
+# presents: {"tid": {"won": ["📖 Книга", ...]}}
+presents_state = {}
+present_lock = threading.Lock()
+present_spinning = set()   # tid в процессе вращения — защита от двойного нажатия
+
+
+def presents_save_to_github() -> None:
+    # вызывать ТОЛЬКО вне present_lock (plain Lock, внутри save будет дедлок)
+    _save_json_to_github(PRESENT_FILE, presents_state, present_lock, "presents")
+
+
+def presents_load_from_github() -> None:
+    loaded = _load_json_from_github(PRESENT_FILE, "presents")
+    if loaded:
+        presents_state.update(loaded)
+        print(f"[paint_bot] presents: загружено {len(loaded)} записей из Git", flush=True)
+
+
+def present_won(tid: str) -> list:
+    with present_lock:
+        return list(presents_state.get(tid, {}).get("won", []))
+
+
+def present_remaining(tid: str) -> list:
+    won = present_won(tid)
+    return [p for p in PRESENT_PRIZES if p not in won]
+
+
+def present_drum_kb(tid: str, can_spin: bool) -> InlineKeyboardMarkup:
+    if can_spin:
+        return InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🎰 Крутите Барабан", callback_data=f"pres:spin:{tid}")]])
+    return InlineKeyboardMarkup(
+        [[InlineKeyboardButton("🎁 Забрать ещё", callback_data=f"pres:start:{tid}")]])
+
+
+def present_drum_idle_text(tid: str) -> str:
+    name = PRESENT_ALLOWED_TIDS.get(tid, "друг")
+    won = present_won(tid)
+    lines = [f"🎰 Рулетка подарков для {name}!",
+             "",
+             "На барабане: Самолет, Машина, Вилла, Книга, Видео-Открытка, Голосовое поздравление.",
+             "Остановится барабан только на подарке 🙂"]
+    if won:
+        lines += ["", "Уже выпало: " + ", ".join(won)]
+    lines += ["", "Осталось подарков: " + str(len(present_remaining(tid)))]
+    return "\n".join(lines)
+
+
+async def cmd_present(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/present — кнопка «Подарок» и рулетка. Только Песочница, только ПМ и Sumai."""
+    chat = update.effective_chat
+    if chat is None or chat.type == "private" or chat.id != GEO2_CHAT_ID:
+        await update.message.reply_text("🎁 Рулетка подарков пока доступна только в чате «Песочница» 🙂")
+        return
+    tid = str(update.effective_user.id)
+    if tid not in PRESENT_ALLOWED_TIDS:
+        await update.message.reply_text("🎁 Пока недоступно 🙂")
+        return
+    if not present_remaining(tid):
+        await update.message.reply_text("🎁 Три попытки были потрачены. Все подарки уже твои! 🎉")
+        return
+    kb = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("🎁 Подарок", callback_data=f"pres:start:{tid}")]])
+    await update.message.reply_text("🎁 Кто-то оставил тебе подарки… Забирай:", reply_markup=kb)
+
+
+async def on_present_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Кнопки рулетки: старт барабана и вращение."""
+    query = update.callback_query
+    parts = (query.data or "").split(":", 2)
+    if len(parts) < 3 or parts[0] != "pres":
+        await query.answer()
+        return
+    action, owner = parts[1], parts[2]
+    tid = str(query.from_user.id)
+    chat_id = query.message.chat_id if query.message else None
+    if chat_id != GEO2_CHAT_ID or tid != owner or tid not in PRESENT_ALLOWED_TIDS:
+        await query.answer("Это не твоя рулетка 🙂", show_alert=True)
+        return
+
+    remaining = present_remaining(tid)
+
+    if action == "start":
+        if not remaining:
+            await query.answer("Три попытки были потрачены 🎁")
+            return
+        try:
+            await query.edit_message_text(
+                present_drum_idle_text(tid), reply_markup=present_drum_kb(tid, True))
+        except BadRequest as e:
+            if "not found" in str(e).lower():
+                await query.answer("Сообщение удалили — вызови /present ещё раз")
+                return
+            raise
+        await query.answer("🎰 Барабан готов!")
+        return
+
+    if action == "spin":
+        if tid in present_spinning:
+            await query.answer("Барабан уже крутится…")
+            return
+        if not remaining:
+            await query.answer("Три попытки были потрачены 🎁")
+            return
+        present_spinning.add(tid)
+        try:
+            prize = random.choice(remaining)
+            # барабан: перемешанные «приманки» + другие призы-проезды, финал — приз
+            seq = PRESENT_LURES + [p for p in PRESENT_PRIZES if p != prize]
+            random.shuffle(seq)
+            seq = seq[:random.randint(4, 6)] + [prize]
+            total = len(seq)
+            try:
+                for i, item in enumerate(seq):
+                    last = i == total - 1
+                    delay = 0.35 + 0.15 * i
+                    if last:
+                        text = ("🎁 Рулетка остановилась!\n\n"
+                                f"Твой подарок: {prize}")
+                        won = present_won(tid) + [prize]
+                        left = len(PRESENT_PRIZES) - len(won)
+                        if left:
+                            text += f"\n\nУже выпало: {', '.join(won)}\nОсталось подарков: {left}"
+                            kb = present_drum_kb(tid, True)
+                        else:
+                            text += ("\n\n🎉 Это был последний подарок!\n"
+                                     "Три попытки были потрачены 🎁")
+                            kb = None
+                        await context.bot.edit_message_text(
+                            text, chat_id=chat_id, message_id=query.message.message_id,
+                            reply_markup=kb)
+                    else:
+                        await context.bot.edit_message_text(
+                            f"🎰 Барабан крутится…\n\n➡️ {item}",
+                            chat_id=chat_id, message_id=query.message.message_id,
+                            reply_markup=present_drum_kb(tid, True))
+                        await asyncio.sleep(min(delay, 0.8))
+                # фиксируем выигрыш только после успешной анимации
+                with present_lock:
+                    rec = presents_state.setdefault(tid, {"won": []})
+                    if prize not in rec["won"]:
+                        rec["won"].append(prize)
+                presents_save_to_github()
+                await query.answer(f"Выпало: {prize}")
+            except BadRequest as e:
+                if "not found" in str(e).lower():
+                    await query.answer("Сообщение удалили — вызови /present ещё раз")
+                else:
+                    raise
+        finally:
+            present_spinning.discard(tid)
+        return
+
+    await query.answer()
+
+
 async def data_lock_heartbeat_job(context) -> None:
     """Heartbeat data-лока: продлеваем, если держим или держатель протух;
     чужой живой инстанс — не трогаем (запись и так заблокирована)."""
@@ -3999,7 +4164,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-22-1730"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-22-1850"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -11559,6 +11724,7 @@ def main() -> None:
     walker_load_from_github()
     klad_load_from_github()
     summons_load_from_github()
+    presents_load_from_github()
     anon_load_from_github()
     mirror_all_load_from_github()
     bc_restore_timers = bc_load_from_github()
@@ -11634,12 +11800,14 @@ def main() -> None:
     app.add_handler(CommandHandler("raid", _pm_dm_notice(cmd_levraid, "raid")))
     app.add_handler(CommandHandler("islandrepair", _pm_dm_notice(cmd_islandrepair, "islandrepair")))
     app.add_handler(CommandHandler("bookPMS", cmd_bookpms))
+    app.add_handler(CommandHandler("present", cmd_present))
     app.add_handler(CommandHandler("skeleton", _pm_dm_notice(cmd_skeleton, "skeleton")))
     app.add_handler(CommandHandler("delpointgeo", _pm_dm_notice(cmd_delpointgeo, "delpointgeo")))
     # вход/выход участников «Другого измерения» — список /callsum всегда актуален
     app.add_handler(ChatMemberHandler(on_chat_member, ChatMemberHandler.CHAT_MEMBER))
     app.add_handler(CallbackQueryHandler(on_game_menu, pattern="^game:"))
     app.add_handler(CallbackQueryHandler(on_sum_callback, pattern="^sum:"))
+    app.add_handler(CallbackQueryHandler(on_present_callback, pattern="^pres:"))
     app.add_handler(CallbackQueryHandler(on_market_addr_add, pattern="^maddr:add:"))
     app.add_handler(CallbackQueryHandler(on_gift_callback, pattern="^gift:"))
     app.add_handler(CallbackQueryHandler(on_lev_callback, pattern="^lev:blk:|^lev:tgt:|^lev:go$|^lev:cancel$"))
