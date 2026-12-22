@@ -3999,7 +3999,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-22-1322"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-22-1410"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -8677,7 +8677,7 @@ async def cmd_bookpms(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if not n:
         n = random.randint(1, len(pages))
     caption = f"📖 «Панда и Маленький Дракон» · стр. {n}/{len(pages)}\n\n{pages[n - 1]}"
-    img_path = os.path.join(BOOK_PMS_DIR, "img", f"p{n:02d}.png")
+    img_path = os.path.join(BOOK_PMS_DIR, "img", f"p{n:02d}.jpg")
     try:
         with open(img_path, "rb") as f:
             await update.message.reply_photo(photo=f, caption=caption)
