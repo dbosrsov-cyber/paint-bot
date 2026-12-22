@@ -3999,7 +3999,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-22-1410"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-22-1420"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -10966,6 +10966,8 @@ LEVIATHAN_RAID_SEC = 86400    # сутки на победу
 LEVIATHAN_REPAIR_SEC = 7200   # ремонт у своего острова
 LEVIATHAN_DOCK_KM = 150       # «у своего острова» — радиус кнопки Ремонт
 LEVIATHAN_INTERVAL_SEC = 3 * 86400
+LEVIATHAN_SPAWN_LAT = -42.0   # фиксированная точка спавна (южнее Африки) — всегда здесь
+LEVIATHAN_SPAWN_LON = 30.0
 LEVIATHAN_GRACE_RAIDS = 2     # первые N рейдов без ущерба островам (обкатка)
 LEVI_BLOCK_ZONES = [("bow", "⚓ Нос"), ("sail", "⛵ Паруса"),
                     ("side", "🛡 Левый борт"), ("stern", "🧭 Корма")]
@@ -11006,30 +11008,8 @@ def _lev_chats() -> set:
 
 
 def _lev_spawn(chat_id: int) -> None:
-    """Запустить рейд: точка в открытом море, HP, таймер суток."""
-    with geo_lock:
-        pts = [(m["lat"], m["lon"]) for m in geo_state.get(chat_id, {}).values()]
-        if pts:
-            clat = sum(p[0] for p in pts) / len(pts)
-            clon = sum(p[1] for p in pts) / len(pts)
-        else:
-            clat, clon = 60.0, 60.0
-    # только открытый океан: от центра меток — случайная точка, сушу отбрасываем
-    lat, lon = 0.0, -30.0
-    for _ in range(200):
-        cand_lat = max(-75.0, min(75.0, clat + random.uniform(-20, 20)))
-        cand_lon = ((clon + random.uniform(-40, 40) + 180) % 360) - 180
-        if not sifa_is_land(cand_lat, cand_lon):
-            lat, lon = cand_lat, cand_lon
-            break
-    else:
-        # не нашли рядом — ищем где угодно в океане
-        for _ in range(500):
-            cand_lat = random.uniform(-70.0, 70.0)
-            cand_lon = random.uniform(-180.0, 180.0)
-            if not sifa_is_land(cand_lat, cand_lon):
-                lat, lon = cand_lat, cand_lon
-                break
+    """Запустить рейд: ВСЕГДА в одной точке южнее Африки, HP, таймер суток."""
+    lat, lon = LEVIATHAN_SPAWN_LAT, LEVIATHAN_SPAWN_LON
     meta = leviathan_state["raids"].setdefault(str(chat_id), {"count": 0})
     meta["count"] = int(meta.get("count", 0)) + 1
     leviathan_state["active"][str(chat_id)] = {
