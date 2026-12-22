@@ -4164,7 +4164,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-22-1850"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-22-2210"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -7693,7 +7693,9 @@ class AppHandler(BaseHTTPRequestHandler):
             self._json_response(403, {"error": "нужен живой Галеон — построй на верфи ⚓"})
             return
         if sh.get("lev_broken") or sh.get("repair_until"):
-            self._json_response(409, {"error": "корабль требует ремонта — доплыви до своего острова"})
+            self._json_response(409, {"error": (
+                "корабль требует ремонта — нажми 🔧 Ремонт на карте: "
+                "он сам вернётся к твоему острову")})
             return
         if ship_in_duel(chat_id, mkey) is not None:
             self._json_response(409, {"error": "сначала закончи абордаж — потом к Левиафану"})
@@ -7956,7 +7958,8 @@ class AppHandler(BaseHTTPRequestHandler):
         self._json_response(200, {"ok": True})
 
     def _ship_repair(self):
-        """Док Левиафана: кнопка 🔧 Ремонт у своего острова — 2 часа до полного восстановления."""
+        """Кнопка 🔧 Ремонт доступна сразу после проигрыша, в любой точке карты.
+        Старт ремонта — 2 часа; корабль АВТОМАТИЧЕСКИ плывёт к своему острову."""
         try:
             chat_id, user, name, _ = self._ship_payload()
         except Exception:
@@ -7973,10 +7976,22 @@ class AppHandler(BaseHTTPRequestHandler):
                                           "left_min": max(0, left)})
                 return
             if not sh.get("repair_ready"):
-                self._json_response(403, {"error": "корабль ещё не доплыл до твоего острова"})
+                self._json_response(403, {"error": "кнопка «🔧 Ремонт» ещё не активна"})
                 return
             sh["repair_until"] = time.time() + LEVIATHAN_REPAIR_SEC
             sh.pop("repair_ready", None)
+            # авто-домой: корабль сам идёт к своему острову на время ремонта
+            isl = island_of(chat_id, sh["user"], "")
+            if isl is not None:
+                route = ship_water_route(sh["lat"], sh["lon"], isl["lat"], isl["lon"])
+                if route is not None:
+                    sh["nav_from_lat"], sh["nav_from_lon"] = sh["lat"], sh["lon"]
+                    sh["to_lat"], sh["to_lon"] = isl["lat"], isl["lon"]
+                    sh["nav_ts"] = time.time()
+                    sh["route"] = route
+                else:
+                    print(f"[paint_bot] /shiprepair: водного пути к острову нет — "
+                          f"корабль остаётся на месте (chat={chat_id} user={user!r})", flush=True)
             ships_save_to_github()
         logline(f"200 /shiprepair chat={chat_id} user={user!r}")
         self._json_response(200, {"ok": True, "repairing": True,
@@ -7997,7 +8012,7 @@ class AppHandler(BaseHTTPRequestHandler):
             if me.get("lev_broken") or me.get("repair_until"):
                 self._json_response(403, {"error": (
                     "корабль требует ремонта после боя с Левиафаном — "
-                    "доплыви до своего острова и нажми 🔧 Ремонт")})
+                    "нажми 🔧 Ремонт на карте (корабль сам плывёт к острову)")})
                 return
             d = ship_in_duel(chat_id, me["user"])
             if d is not None and d.get("cpu") and d[d["cpu"]] == me["user"]:
@@ -11335,13 +11350,14 @@ def _lev_raid_stats(chat_id: int, lev: dict, victory: bool) -> None:
 
 
 def _lev_sail_home(chat_id: int, shipuser: str) -> None:
-    """Проигравший корабль выведен из боя: ремонт только у своего острова,
-    но плывёт туда сам — капитан направляет его вручную."""
+    """Проигравший корабль выведен из боя: кнопка «🔧 Ремонт» доступна СРАЗУ,
+    в любой точке карты. По нажатию начинается ремонт (2 ч), и корабль сам
+    плывёт к своему острову (курс ставит /shiprepair)."""
     sh = ships_state.get(ship_key(chat_id, shipuser))
     if sh is None:
         return
     sh["lev_broken"] = True
-    sh["repair_ready"] = False
+    sh["repair_ready"] = True
     ships_save_to_github()
 
 
@@ -11484,7 +11500,8 @@ async def cmd_levraid(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             continue
         if sh.get("lev_broken") or sh.get("repair_until"):
             await update.message.reply_text(
-                "🛠 Твой корабль требует ремонта после боя — доплыви до своего острова.")
+                "🛠 Твой корабль требует ремонта после боя — нажми 🔧 Ремонт на карте: "
+                "он сам вернётся к твоему острову.")
             return
         if ship_in_duel(chat_id, user_key) is not None:
             await update.message.reply_text("⚔️ Сначала закончи абордаж — потом к Левиафану.")
@@ -11535,8 +11552,9 @@ def _lev_attack_core(chat_id: int, user_key: str, blocks: set, target: str) -> s
     else:
         lines.append(f"🌊 Удар по {bnames[lev_strike]} — ты это предвидел: блок выдержал, без урона.")
     if ship_hp <= 0:
-        lines.append("\n💀 <b>Корабль выведен из боя!</b> Направь его к своему острову — "
-                     "у берега появится кнопка «🔧 Ремонт» (2 часа). Абордаж до ремонта недоступен.")
+        lines.append("\n💀 <b>Корабль выведен из боя!</b> Кнопка «🔧 Ремонт» уже на карте — "
+                     "жми её в любой точке: ремонт 2 часа, и Галеон сам доплывёт до твоего "
+                     "острова. Абордаж до ремонта недоступен.")
         _lev_sail_home(chat_id, user_key)
     if lev["hp"] <= 0:
         lines.append("\n🏆 <b>Левиафан повержен!</b>")
