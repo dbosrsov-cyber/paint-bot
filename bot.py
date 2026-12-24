@@ -4238,7 +4238,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-24-2010"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-24-2030"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -8890,8 +8890,26 @@ async def cmd_geo2(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 # ---------- /bookPMS: книга «Панда и Маленький Дракон» (стр. 1..50) ----------
 BOOK_DM_CHAT = -1002304715333  # «Другое измерение»: /bookPMS — только ПМ и Sumai (остальным тишина)
+BOOKPMS_CHAT_COOLDOWN_SEC = 3600   # в чатах: не чаще 1 раза в час (в ЛС — без ограничений)
+BOOKPMS_COOLDOWN_TEXT = ("📖 Панда с Драконом неспешно переворачивают страницы… "
+                         "Новую порцию мудрости открою через {m} мин. "
+                         "Хорошие книги, как хороший чай, завариваются не сразу 🍵")
+BOOKPMS_TS_FILE = "bookpms_ts.json"
+bookpms_ts_state = {}
+bookpms_ts_lock = threading.Lock()
 BOOK_PMS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "book_pms")
 _book_pms_pages = None
+
+
+def bookpms_ts_save_to_github() -> None:
+    # вызывать ТОЛЬКО вне bookpms_ts_lock (plain Lock, внутри save будет дедлок)
+    _save_json_to_github(BOOKPMS_TS_FILE, bookpms_ts_state, bookpms_ts_lock, "bookpms_ts")
+
+
+def bookpms_ts_load_from_github() -> None:
+    loaded = _load_json_from_github(BOOKPMS_TS_FILE, "bookpms_ts")
+    if loaded:
+        bookpms_ts_state.update(loaded)
 
 
 def book_pms_pages() -> list:
@@ -8926,6 +8944,15 @@ async def cmd_bookpms(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             return                # тишина
     else:
         return                    # прочие чаты — тишина
+    if chat.type != "private":
+        # в чатах: не чаще 1 раза в час (общий таймер на чат); в ЛС — без ограничений
+        with bookpms_ts_lock:
+            last = float(bookpms_ts_state.get(str(chat.id), 0))
+        left = BOOKPMS_CHAT_COOLDOWN_SEC - (time.time() - last)
+        if left > 0:
+            await update.message.reply_text(
+                BOOKPMS_COOLDOWN_TEXT.format(m=math.ceil(left / 60)))
+            return
     pages = book_pms_pages()
     if not pages:
         await update.message.reply_text("📖 Книга пока недоступна, загляните позже.")
@@ -8950,6 +8977,10 @@ async def cmd_bookpms(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     except Exception as e:
         logline(f"bookPMS: фото не ушло ({e!r}) — текстом")
         await update.message.reply_text(caption)
+    if chat.type != "private":
+        with bookpms_ts_lock:
+            bookpms_ts_state[str(chat.id)] = time.time()
+        bookpms_ts_save_to_github()
 
 
 async def dm_game_button(context: ContextTypes.DEFAULT_TYPE, user_id: int, text: str, keyboard):
@@ -11867,6 +11898,7 @@ def main() -> None:
     klad_load_from_github()
     summons_load_from_github()
     presents_load_from_github()
+    bookpms_ts_load_from_github()
     anon_load_from_github()
     mirror_all_load_from_github()
     bc_restore_timers = bc_load_from_github()
