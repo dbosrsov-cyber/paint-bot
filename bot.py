@@ -1917,11 +1917,16 @@ async def summons_sweep_job(context) -> None:
 
 
 # ---------- /present: рулетка подарков (строго Песочница, только ПМ и Sumai) ----------
-# Каждое вращение гарантированно останавливается на одном из трёх призов;
-# выпавший приз больше не выпадает; после всех трёх — «три попытки потрачены».
+# Вращение ~10 сек: старт быстрый, плавное замедление. Останавливается ТОЛЬКО
+# на призе (Книга / Видео-Открытка). PRESENT_TEST_MODE=True — тестовый режим:
+# крутить без лимита, призы не выбывают, «попытки потрачены» не показываем.
 PRESENT_ALLOWED_TIDS = {"769828689": "ПМ", "8668538137": "Sumai"}
-PRESENT_PRIZES = ["📖 Книга", "🎬 Видео-Открытка", "🎙 Голосовое поздравление"]
-PRESENT_LURES = ["✈️ Самолет", "🚗 Машина", "🏡 Вилла"]
+PRESENT_TEST_MODE = True   # False — боевой режим: приз выбывает, после всех призов стоп
+PRESENT_PRIZES = ["📖 Книга", "🎬 Видео-Открытка"]
+PRESENT_LURES = ["✈️ Личный самолёт", "🛥 Суперъяхта", "🏝 Частный остров",
+                 "🚀 Космический полёт", "🚘 Золотой автомобиль",
+                 "💎 Бриллиантовое колье", "🏰 Средневековый замок"]
+PRESENT_SPIN_SEC = 10.0    # длительность вращения барабана
 PRESENT_FILE = "presents.json"
 
 # presents: {"tid": {"won": ["📖 Книга", ...]}}
@@ -1948,6 +1953,8 @@ def present_won(tid: str) -> list:
 
 
 def present_remaining(tid: str) -> list:
+    if PRESENT_TEST_MODE:
+        return list(PRESENT_PRIZES)
     won = present_won(tid)
     return [p for p in PRESENT_PRIZES if p not in won]
 
@@ -1962,14 +1969,19 @@ def present_drum_kb(tid: str, can_spin: bool) -> InlineKeyboardMarkup:
 
 def present_drum_idle_text(tid: str) -> str:
     name = PRESENT_ALLOWED_TIDS.get(tid, "друг")
-    won = present_won(tid)
+    items = PRESENT_LURES + PRESENT_PRIZES
+    random.shuffle(items)
     lines = [f"🎰 Рулетка подарков для {name}!",
              "",
-             "На барабане: Самолет, Машина, Вилла, Книга, Видео-Открытка, Голосовое поздравление.",
+             "На барабане: " + ", ".join(items) + ".",
              "Остановится барабан только на подарке 🙂"]
+    won = present_won(tid)
     if won:
-        lines += ["", "Уже выпало: " + ", ".join(won)]
-    lines += ["", "Осталось подарков: " + str(len(present_remaining(tid)))]
+        lines += ["", "Уже выпало: " + ", ".join(dict.fromkeys(won))]
+    if not PRESENT_TEST_MODE:
+        lines += ["", "Осталось подарков: " + str(len(present_remaining(tid)))]
+    else:
+        lines += ["", "🧪 Тестовый режим — крути сколько хочешь!"]
     return "\n".join(lines)
 
 
@@ -1984,11 +1996,20 @@ async def cmd_present(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await update.message.reply_text("🎁 Пока недоступно 🙂")
         return
     if not present_remaining(tid):
-        await update.message.reply_text("🎁 Три попытки были потрачены. Все подарки уже твои! 🎉")
+        await update.message.reply_text("🎁 Все попытки были потрачены. Все подарки уже твои! 🎉")
         return
     kb = InlineKeyboardMarkup(
         [[InlineKeyboardButton("🎁 Подарок", callback_data=f"pres:start:{tid}")]])
     await update.message.reply_text("🎁 Кто-то оставил тебе подарки… Забирай:", reply_markup=kb)
+
+
+def _present_spin_schedule() -> list:
+    """Расписание вращения ~PRESENT_SPIN_SEC сек: старт быстрый, плавное замедление."""
+    delays, d = [], 0.25
+    while sum(delays) < PRESENT_SPIN_SEC - 0.8:
+        delays.append(d)
+        d *= 1.22
+    return delays
 
 
 async def on_present_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -2009,7 +2030,7 @@ async def on_present_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     if action == "start":
         if not remaining:
-            await query.answer("Три попытки были потрачены 🎁")
+            await query.answer("Все попытки были потрачены 🎁")
             return
         try:
             await query.edit_message_text(
@@ -2027,41 +2048,43 @@ async def on_present_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await query.answer("Барабан уже крутится…")
             return
         if not remaining:
-            await query.answer("Три попытки были потрачены 🎁")
+            await query.answer("Все попытки были потрачены 🎁")
             return
         present_spinning.add(tid)
         try:
             prize = random.choice(remaining)
-            # барабан: перемешанные «приманки» + другие призы-проезды, финал — приз
-            seq = PRESENT_LURES + [p for p in PRESENT_PRIZES if p != prize]
-            random.shuffle(seq)
-            seq = seq[:random.randint(4, 6)] + [prize]
-            total = len(seq)
+            # лента барабана: перемешанные приманки и чужие призы, финал — приз
+            drum = PRESENT_LURES + [p for p in PRESENT_PRIZES if p != prize]
+            random.shuffle(drum)
+            delays = _present_spin_schedule()
+            seq = [drum[i % len(drum)] for i in range(len(delays))]
             try:
-                for i, item in enumerate(seq):
-                    last = i == total - 1
-                    delay = 0.35 + 0.15 * i
-                    if last:
-                        text = ("🎁 Рулетка остановилась!\n\n"
-                                f"Твой подарок: {prize}")
-                        won = present_won(tid) + [prize]
-                        left = len(PRESENT_PRIZES) - len(won)
-                        if left:
-                            text += f"\n\nУже выпало: {', '.join(won)}\nОсталось подарков: {left}"
-                            kb = present_drum_kb(tid, True)
-                        else:
-                            text += ("\n\n🎉 Это был последний подарок!\n"
-                                     "Три попытки были потрачены 🎁")
-                            kb = None
-                        await context.bot.edit_message_text(
-                            text, chat_id=chat_id, message_id=query.message.message_id,
-                            reply_markup=kb)
+                for item, delay in zip(seq, delays):
+                    await context.bot.edit_message_text(
+                        f"🎰 Барабан крутится…\n\n➡️ {item}",
+                        chat_id=chat_id, message_id=query.message.message_id,
+                        reply_markup=present_drum_kb(tid, True))
+                    await asyncio.sleep(delay)
+                text = ("🎁 Рулетка остановилась!\n\n"
+                        f"Твой подарок: {prize}")
+                won = present_won(tid) + [prize]
+                if PRESENT_TEST_MODE:
+                    text += "\n\n🧪 Тестовый режим — крути ещё!"
+                    kb = present_drum_kb(tid, True)
+                else:
+                    left = len(PRESENT_PRIZES) - len(dict.fromkeys(won))
+                    if left:
+                        uniq = list(dict.fromkeys(won))
+                        text += (f"\n\nУже выпало: {', '.join(uniq)}"
+                                 f"\nОсталось подарков: {left}")
+                        kb = present_drum_kb(tid, True)
                     else:
-                        await context.bot.edit_message_text(
-                            f"🎰 Барабан крутится…\n\n➡️ {item}",
-                            chat_id=chat_id, message_id=query.message.message_id,
-                            reply_markup=present_drum_kb(tid, True))
-                        await asyncio.sleep(min(delay, 0.8))
+                        text += ("\n\n🎉 Это был последний подарок!\n"
+                                 "Все попытки были потрачены 🎁")
+                        kb = None
+                await context.bot.edit_message_text(
+                    text, chat_id=chat_id, message_id=query.message.message_id,
+                    reply_markup=kb)
                 # фиксируем выигрыш только после успешной анимации
                 with present_lock:
                     rec = presents_state.setdefault(tid, {"won": []})
@@ -4164,7 +4187,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-24-1250"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-24-1425"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
