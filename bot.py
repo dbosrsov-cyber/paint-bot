@@ -1921,6 +1921,7 @@ async def summons_sweep_job(context) -> None:
 # на призе (Книга / Видео-Открытка). PRESENT_TEST_MODE=True — тестовый режим:
 # крутить без лимита, призы не выбывают, «попытки потрачены» не показываем.
 PRESENT_ALLOWED_TIDS = {"769828689": "ПМ", "8668538137": "Sumai"}
+PRESENT_ARCHIVED = True  # 24.12: рулетка законсервирована владельцем — команда и кнопки молчат
 PRESENT_TEST_MODE = True   # False — боевой режим: приз выбывает, после всех призов стоп
 PRESENT_PRIZES = ["📖 Книга", "🎬 Видео-Открытка"]
 PRESENT_LURES = ["✈️ Личный самолёт", "🛥 Суперъяхта", "🏝 Частный остров",
@@ -1986,7 +1987,10 @@ def present_drum_idle_text(tid: str) -> str:
 
 
 async def cmd_present(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """/present — кнопка «Подарок» и рулетка. Только Песочница, только ПМ и Sumai."""
+    """/present — кнопка «Подарок» и рулетка. Только Песочница, только ПМ и Sumai.
+    Законсервировано: при PRESENT_ARCHIVED команда молчит."""
+    if PRESENT_ARCHIVED:
+        return
     chat = update.effective_chat
     if chat is None or chat.type == "private" or chat.id != GEO2_CHAT_ID:
         await update.message.reply_text("🎁 Рулетка подарков пока доступна только в чате «Песочница» 🙂")
@@ -2013,7 +2017,10 @@ def _present_spin_schedule() -> list:
 
 
 async def on_present_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Кнопки рулетки: старт барабана и вращение."""
+    """Кнопки рулетки: старт барабана и вращение.
+    Законсервировано: при PRESENT_ARCHIVED молчим."""
+    if PRESENT_ARCHIVED:
+        return
     query = update.callback_query
     parts = (query.data or "").split(":", 2)
     if len(parts) < 3 or parts[0] != "pres":
@@ -2102,6 +2109,50 @@ async def on_present_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     await query.answer()
+
+
+COVER_DM_FLAG = "cover_dm_pm.json"   # флаг в data-репо: обложка в ЛС ПМ отправлена
+
+
+async def cover_dm_job(context) -> None:
+    """Одноразово: обложка книги «Панда и Маленький Дракон» в ЛС ПМ. Флаг в data-репо."""
+    try:
+        urllib.request.urlopen(geo_github_request("GET", COVER_DM_FLAG), timeout=15)
+        context.job.schedule_removal()
+        return
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            print(f"[paint_bot] cover_dm: флаг проверить не вышло: {e!r}", flush=True)
+            return
+    except Exception as e:
+        print(f"[paint_bot] cover_dm: флаг проверить не вышло: {e!r}", flush=True)
+        return
+    cover_path = os.path.join(BOOK_PMS_DIR, "img", "cover.jpg")
+    try:
+        with open(cover_path, "rb") as f:
+            await context.bot.send_photo(
+                PM_TGID, photo=f,
+                caption="📖 Обложка книги «Большая панда и маленький дракон» — "
+                        "эксклюзивная подарочная версия 🙂")
+    except Exception as e:
+        print(f"[paint_bot] cover_dm в ЛС ПМ не ушло: {e!r}", flush=True)
+        return  # не дошло — флаг не ставим, повторим через 2 мин
+    try:
+        body = {"content": base64.b64encode("sent".encode("utf-8")).decode("ascii")}
+        try:
+            current = json.load(urllib.request.urlopen(
+                geo_github_request("GET", COVER_DM_FLAG), timeout=15))
+            body["sha"] = current["sha"]
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+        req = geo_github_request("PUT", COVER_DM_FLAG, {"Content-Type": "application/json"})
+        req.data = json.dumps({**body, "message": "cover sent to PM"}).encode("utf-8")
+        urllib.request.urlopen(req, timeout=15)
+        print("[paint_bot] обложка в ЛС ПМ отправлена, флаг выставлен", flush=True)
+    except Exception as e:
+        print(f"[paint_bot] обложка ушла, но флаг не записался: {e!r}", flush=True)
+    context.job.schedule_removal()
 
 
 async def data_lock_heartbeat_job(context) -> None:
@@ -4187,7 +4238,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-24-1425"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-24-2010"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -8838,6 +8889,7 @@ async def cmd_geo2(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 # ---------- /bookPMS: книга «Панда и Маленький Дракон» (стр. 1..50) ----------
+BOOK_DM_CHAT = -1002304715333  # «Другое измерение»: /bookPMS — только ПМ и Sumai (остальным тишина)
 BOOK_PMS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "book_pms")
 _book_pms_pages = None
 
@@ -8858,11 +8910,22 @@ def book_pms_pages() -> list:
 
 async def cmd_bookpms(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """/bookPMS [N] — страница книги «Панда и Маленький Дракон» с иллюстрацией.
-    Пока доступна СТРОГО в Песочнице (GEO2_CHAT_ID); без числа — случайная страница."""
+    Песочница — всем; «Другое измерение» — только ПМ и Sumai (остальным тишина);
+    ЛС — только Sumai. Чужим чатам — тишина."""
     chat = update.effective_chat
-    if chat is None or chat.type == "private" or chat.id != GEO2_CHAT_ID:
-        await update.message.reply_text("📖 Книга пока доступна только в чате «Песочница» 🙂")
+    if chat is None:
         return
+    uid = update.effective_user.id if update.effective_user else 0
+    if chat.type == "private":
+        if uid != 8668538137:   # Sumai
+            return                # тишина
+    elif chat.id == GEO2_CHAT_ID:
+        pass                      # Песочница — доступ всем
+    elif chat.id == BOOK_DM_CHAT:
+        if uid not in (769828689, 8668538137):   # ПМ, Sumai
+            return                # тишина
+    else:
+        return                    # прочие чаты — тишина
     pages = book_pms_pages()
     if not pages:
         await update.message.reply_text("📖 Книга пока недоступна, загляните позже.")
@@ -11944,6 +12007,8 @@ def main() -> None:
     app.job_queue.run_repeating(sifa_sweep_job, interval=600.0, first=60.0)
     # одноразовый анонс релиза GEO2 (самоотключается после отправки)
     app.job_queue.run_repeating(announce_geo2_release_job, interval=120.0, first=15.0)
+    # одноразово: обложка книги в ЛС ПМ (флаг в data-репо, самоотключается)
+    app.job_queue.run_repeating(cover_dm_job, interval=120.0, first=25.0)
     # подводные лодки: фоновый спавн в океанах БЕЗ уведомления в чат
     app.job_queue.run_repeating(submarine_spawn_job, interval=60.0, first=30.0)
     # ленивый осмотр ГЕО: уведомления о прибытиях/перелётах уходят по расписанию
