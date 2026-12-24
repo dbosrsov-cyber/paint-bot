@@ -4238,7 +4238,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-24-2030"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-24-2050"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -8926,24 +8926,30 @@ def book_pms_pages() -> list:
     return _book_pms_pages
 
 
+def _bookpms_access_ok(update: Update) -> bool:
+    """Общие правила доступа к /bookPMS и /coverPMS.
+    Песочница — всем; «Другое измерение» — только ПМ и Sumai; ЛС — только Sumai;
+    прочие чаты/пользователи — False (вызывающий молчит)."""
+    chat = update.effective_chat
+    if chat is None:
+        return False
+    uid = update.effective_user.id if update.effective_user else 0
+    if chat.type == "private":
+        return uid == 8668538137          # Sumai
+    if chat.id == GEO2_CHAT_ID:
+        return True                       # Песочница — доступ всем
+    if chat.id == BOOK_DM_CHAT:
+        return uid in (769828689, 8668538137)   # ПМ, Sumai
+    return False                          # прочие чаты — тишина
+
+
 async def cmd_bookpms(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """/bookPMS [N] — страница книги «Панда и Маленький Дракон» с иллюстрацией.
     Песочница — всем; «Другое измерение» — только ПМ и Sumai (остальным тишина);
     ЛС — только Sumai. Чужим чатам — тишина."""
     chat = update.effective_chat
-    if chat is None:
-        return
-    uid = update.effective_user.id if update.effective_user else 0
-    if chat.type == "private":
-        if uid != 8668538137:   # Sumai
-            return                # тишина
-    elif chat.id == GEO2_CHAT_ID:
-        pass                      # Песочница — доступ всем
-    elif chat.id == BOOK_DM_CHAT:
-        if uid not in (769828689, 8668538137):   # ПМ, Sumai
-            return                # тишина
-    else:
-        return                    # прочие чаты — тишина
+    if not _bookpms_access_ok(update):
+        return                            # тишина
     if chat.type != "private":
         # в чатах: не чаще 1 раза в час (общий таймер на чат); в ЛС — без ограничений
         with bookpms_ts_lock:
@@ -8981,6 +8987,21 @@ async def cmd_bookpms(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         with bookpms_ts_lock:
             bookpms_ts_state[str(chat.id)] = time.time()
         bookpms_ts_save_to_github()
+
+
+async def cmd_coverpms(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/coverPMS — обложка книги «Большая панда и маленький дракон».
+    Доступ как у /bookPMS, часового кулдауна нет."""
+    if not _bookpms_access_ok(update):
+        return                            # тишина
+    cover_path = os.path.join(BOOK_PMS_DIR, "img", "cover.jpg")
+    caption = "📖 «Большая панда и маленький дракон» — эксклюзивная подарочная версия"
+    try:
+        with open(cover_path, "rb") as f:
+            await update.message.reply_photo(photo=f, caption=caption)
+    except Exception as e:
+        logline(f"coverPMS: обложка не ушла ({e!r})")
+        await update.message.reply_text(caption)
 
 
 async def dm_game_button(context: ContextTypes.DEFAULT_TYPE, user_id: int, text: str, keyboard):
@@ -11975,6 +11996,7 @@ def main() -> None:
     app.add_handler(CommandHandler("raid", _pm_dm_notice(cmd_levraid, "raid")))
     app.add_handler(CommandHandler("islandrepair", _pm_dm_notice(cmd_islandrepair, "islandrepair")))
     app.add_handler(CommandHandler("bookPMS", cmd_bookpms))
+    app.add_handler(CommandHandler("coverPMS", cmd_coverpms))
     app.add_handler(CommandHandler("present", cmd_present))
     app.add_handler(CommandHandler("skeleton", _pm_dm_notice(cmd_skeleton, "skeleton")))
     app.add_handler(CommandHandler("delpointgeo", _pm_dm_notice(cmd_delpointgeo, "delpointgeo")))
