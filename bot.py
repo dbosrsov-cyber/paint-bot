@@ -4238,7 +4238,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-24-2210"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-25-1445"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -8934,7 +8934,7 @@ def _bookpms_access_ok(update: Update) -> bool:
         return False
     uid = update.effective_user.id if update.effective_user else 0
     if chat.type == "private":
-        return uid == 8668538137          # Sumai
+        return uid in (8668538137, 769828689)   # Sumai, ПМ
     if chat.id == GEO2_CHAT_ID:
         return uid in (769828689, 8668538137)   # Песочница — только ПМ, Sumai
     if chat.id == BOOK_DM_CHAT:
