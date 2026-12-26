@@ -2340,6 +2340,59 @@ def market_load_from_github() -> None:
         print(f"[paint_bot] market: загружено {len(loaded)} рынков", flush=True)
 
 
+# ---------- Карточка персонажа и одежда (СТРОГО только Песочница GEO2_CHAT_ID) ----------
+PERSONA_FILE = "geo_persona.json"
+persona_state = {}   # {GEO2_CHAT_ID: {mkey: {"look": {...}, "owned": [...], "wearing": {slot: item_id}}}}
+
+PERSONA_SLOTS = ("hat", "face", "torso", "hands", "legs", "feet", "cape", "talisman")
+PERSONA_SETS = {
+    "pir": {"name": "Пират", "currency": "wood", "icon": "🏴‍☠️",
+            "prices": {"hat": 30, "face": 20, "torso": 35, "hands": 20,
+                       "legs": 30, "feet": 30, "cape": 30, "talisman": 15}},
+    "biz": {"name": "Бизнесмен", "currency": "zp", "icon": "💼",
+            "prices": {"hat": 15, "face": 10, "torso": 20, "hands": 10,
+                       "legs": 15, "feet": 15, "cape": 15, "talisman": 10}},
+    "sam": {"name": "Самурай", "currency": "diamonds", "icon": "⛩️",
+            "prices": {"hat": 6, "face": 4, "torso": 7, "hands": 4,
+                       "legs": 5, "feet": 5, "cape": 6, "talisman": 3}},
+}
+PERSONA_ITEMS = {}
+for _ps, _pd in PERSONA_SETS.items():
+    for _sl, _pr in _pd["prices"].items():
+        PERSONA_ITEMS[f"{_ps}_{_sl}"] = (_ps, _sl, _pr, _pd["currency"])
+
+PERSONA_LOOK_BOUNDS = {"build": 3, "skin": 6, "face": 6, "hair": 8, "hairColor": 10}
+
+
+def _persona_clean_look(raw):
+    if not isinstance(raw, dict):
+        return None
+    g = raw.get("gender")
+    if g not in ("m", "f"):
+        return None
+    out = {"gender": g}
+    for k, lim in PERSONA_LOOK_BOUNDS.items():
+        v = raw.get(k)
+        if isinstance(v, bool) or not isinstance(v, int) or v < 0 or v >= lim:
+            return None
+        out[k] = v
+    return out
+
+
+def persona_save_to_github() -> None:
+    _save_json_to_github(PERSONA_FILE, persona_state, geo_lock, "persona")
+
+
+def persona_load_from_github() -> None:
+    loaded = _load_json_from_github(PERSONA_FILE, "persona")
+    if loaded:
+        # грузим только Песочницу: другие чаты сюда никогда не попадают
+        ent = loaded.get(str(GEO2_CHAT_ID)) or loaded.get(GEO2_CHAT_ID)
+        if isinstance(ent, dict):
+            persona_state[GEO2_CHAT_ID] = ent
+        print(f"[paint_bot] persona: загружено {len(persona_state.get(GEO2_CHAT_ID, {}))} персонажей (Песочница)", flush=True)
+
+
 DUELS_FILE = "ship_duels.json"
 
 
@@ -4238,7 +4291,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-26-2253"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-26-2345"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -6358,6 +6411,15 @@ class AppHandler(BaseHTTPRequestHandler):
                     if src and src.get("souvenirs"):
                         m["souvenirs"] = src["souvenirs"]
                     m["zp"] = stardust_balance(chat_id, m["user"])
+                    # Карточка персонажа: поля добавляются ТОЛЬКО в Песочнице.
+                    # Владельцу виден его гардероб, остальным — только look и надетое.
+                    if chat_id == GEO2_CHAT_ID:
+                        _pe = (persona_state.get(GEO2_CHAT_ID) or {}).get(m["user"])
+                        if _pe and _pe.get("look"):
+                            _ppub = {"look": _pe["look"], "wearing": _pe.get("wearing", {})}
+                            if m["user"] == me_key:
+                                _ppub["owned"] = _pe.get("owned", [])
+                            m["persona"] = _ppub
                 # ---------- Морской Рынок: владелец, отсчёт владения, мешок зрителя ----------
                 mk_entry = market_state.get(str(chat_id))
                 if mk_entry is None:
@@ -6410,9 +6472,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 submarine_save_to_github()
                 islands_save_to_github()
                 meteor_save_to_github()
-            self._respond(
-                200,
-                json.dumps({"markers": markers, "letters": letters_out,
+            _geo_payload = {"markers": markers, "letters": letters_out,
                             "volcano": volcano_out, "poops": poops_out,
                             "meteors": meteors_out, "stardust": stardust_balance(chat_id, viewer, viewer_name),
                             "submarine": submarine_out, "gifts": gifts_out,
@@ -6423,8 +6483,12 @@ class AppHandler(BaseHTTPRequestHandler):
                             "market": market_out,
                             "me": me_key,
                             "viewer_admin": tg_chat_member_allowed(
-                                chat_id, self.headers.get("X-TG-Init-Data", ""))},
-                           ensure_ascii=False).encode("utf-8"),
+                                chat_id, self.headers.get("X-TG-Init-Data", ""))}
+            if chat_id == GEO2_CHAT_ID:
+                _geo_payload["persona_enabled"] = True
+            self._respond(
+                200,
+                json.dumps(_geo_payload, ensure_ascii=False).encode("utf-8"),
                 "application/json; charset=utf-8",
             )
         elif url.path in ("/begin", "/end"):
@@ -6542,6 +6606,9 @@ class AppHandler(BaseHTTPRequestHandler):
                         "/shipbuild", "/shipnav", "/shipboard", "/shipready", "/shippick",
                         "/shipduelseen", "/shiprepair", "/levact"):
             self._handle_island_post(url)
+            return
+        if url.path in ("/persona-create", "/persona-equip", "/persona-buy"):
+            self._handle_persona_post(url)
             return
         if url.path in ("/marketcapture", "/marketexchange"):
             self._handle_market_post(url)
@@ -7812,6 +7879,150 @@ class AppHandler(BaseHTTPRequestHandler):
             self._json_response(200, {"ok": True, "result": text})
             return
         self._json_response(400, {"error": "action: blk|tgt|attack"})
+
+    # ---------- Карточка персонажа (только Песочница) ----------
+
+    def _handle_persona_post(self, url):
+        """Создание персонажа (один раз навсегда), надевание и покупка одежды.
+        Доступно СТРОГО для GEO2_CHAT_ID — любые другие chat_id получают 404 до работы с данными.
+        Покупать в лавке может только текущий владелец Морского Рынка."""
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            chat_id = int(payload["chat"])
+            user = str(payload["user"])[:64]
+            name = str(payload.get("name", ""))[:64]
+        except Exception:
+            self._json_response(400, {"error": "bad request"})
+            return
+        if chat_id != GEO2_CHAT_ID:
+            self._json_response(404, {"error": "not found"})
+            return
+        with geo_lock:
+            mkey = resolve_marker_key(chat_id, user, name)
+            if mkey is None:
+                self._json_response(404, {"error": "сначала поставь метку на карте"})
+                return
+            bucket = persona_state.setdefault(GEO2_CHAT_ID, {})
+            pe = bucket.get(mkey)
+
+            if url.path == "/persona-create":
+                if pe and pe.get("look"):
+                    self._json_response(409, {"error": "Персонаж уже создан — внешность закреплена навсегда"})
+                    return
+                look = _persona_clean_look(payload.get("look"))
+                if look is None:
+                    self._json_response(400, {"error": "проверь параметры внешности"})
+                    return
+                pe = {"look": look, "owned": [], "wearing": {}}
+                bucket[mkey] = pe
+                persona_save_to_github()
+                logline(f"200 /persona-create chat={chat_id} user={mkey!r} look={look}")
+                self._json_response(200, {"ok": True, "look": pe["look"],
+                                          "owned": [], "wearing": {}})
+                return
+
+            if not pe or not pe.get("look"):
+                self._json_response(400, {"error": "сначала создай своего персонажа на метке"})
+                return
+            pe.setdefault("owned", [])
+            pe.setdefault("wearing", {})
+
+            if url.path == "/persona-equip":
+                slot = str(payload.get("slot", ""))
+                item = str(payload.get("item", ""))
+                if slot not in PERSONA_SLOTS:
+                    self._json_response(400, {"error": "неизвестный слот экипировки"})
+                    return
+                if item in ("", "none"):
+                    pe["wearing"].pop(slot, None)
+                else:
+                    info = PERSONA_ITEMS.get(item)
+                    if not info or info[1] != slot:
+                        self._json_response(400, {"error": "эта вещь не подходит для этого слота"})
+                        return
+                    if item not in pe["owned"]:
+                        self._json_response(403, {"error": "этой вещи нет в твоём гардеробе — сначала купи её на рынке"})
+                        return
+                    pe["wearing"][slot] = item
+                persona_save_to_github()
+                self._json_response(200, {"ok": True, "owned": pe["owned"],
+                                          "wearing": pe["wearing"]})
+                return
+
+            # /persona-buy — лавка Морского Рынка: только владелец рынка
+            entry = market_state.get(chat_id)
+            if not entry or not entry.get("owner") or not viewer_matches(entry["owner"], user, name, chat_id):
+                self._json_response(403, {"error": (
+                    "Лавка одежды обслуживает только владельца Морского Рынка 🏴‍☠️ — "
+                    "сначала захвати рынок!"
+                )})
+                return
+            item_id = str(payload.get("item", ""))
+            set_id = str(payload.get("set", ""))
+            if item_id:
+                info = PERSONA_ITEMS.get(item_id)
+                if not info:
+                    self._json_response(400, {"error": "такой вещи нет в лавке"})
+                    return
+                if item_id in pe["owned"]:
+                    self._json_response(409, {"error": "эта вещь уже в твоём гардеробе"})
+                    return
+                cur, total, to_buy_ids = info[3], info[2], [item_id]
+            elif set_id:
+                sd = PERSONA_SETS.get(set_id)
+                if not sd:
+                    self._json_response(400, {"error": "такого комплекта нет в лавке"})
+                    return
+                all_ids = [f"{set_id}_{sl}" for sl in PERSONA_SLOTS]
+                miss_ids = [i for i in all_ids if i not in pe["owned"]]
+                if not miss_ids:
+                    self._json_response(409, {"error": "весь этот комплект уже у тебя в гардеробе"})
+                    return
+                # скидка 20% — только когда ни одной вещи комплекта ещё нет; остатки — по обычной цене
+                raw_sum = sum(PERSONA_ITEMS[i][2] for i in miss_ids)
+                cur = sd["currency"]
+                total = int(round(raw_sum * 0.8)) if len(miss_ids) == 8 else raw_sum
+                to_buy_ids = miss_ids
+            else:
+                self._json_response(400, {"error": "укажи item или set"})
+                return
+            cur_meta = {
+                "wood": ("🪵 дерева", "дерево"),
+                "zp": ("☄️ ЗП", "ЗП"),
+                "diamonds": ("💎 измиров", "измиры"),
+            }[cur]
+            marker = geo_state.get(chat_id, {}).get(mkey) or {}
+            if cur == "zp":
+                have = stardust_balance(chat_id, mkey)
+            else:
+                have = int(marker.get(cur, 0) or 0)
+            if have < total:
+                self._json_response(403, {"error": (
+                    f"Не хватает ресурсов: нужно {total} {cur_meta[0]}, а у тебя {have}. "
+                    f"Образ не куплен."
+                )})
+                return
+            # списание ресурса
+            if cur == "zp":
+                stardust_spend(chat_id, mkey, total, name)
+            else:
+                marker[cur] = have - total
+                geo_save_to_github()
+            for iid in to_buy_ids:
+                sl = PERSONA_ITEMS[iid][1]
+                if iid not in pe["owned"]:
+                    pe["owned"].append(iid)
+                # купленная вещь сразу надевается — игрок сразу видит итог
+                pe["wearing"][sl] = iid
+            persona_save_to_github()
+            if cur == "zp":
+                meteor_save_to_github()
+            logline(f"200 /persona-buy chat={chat_id} user={mkey!r} item={item_id or set_id} spent={total} {cur}")
+            self._json_response(200, {"ok": True, "owned": pe["owned"],
+                                      "wearing": pe["wearing"],
+                                      "spent": total, "currency": cur})
+            return
 
     # ---------- Морской Рынок: захват локации и обмен подарков ----------
 
@@ -12039,6 +12250,7 @@ def main() -> None:
     wrecks_load_from_github()
     duels_load_from_github()
     market_load_from_github()
+    persona_load_from_github()
     tgids_load_from_github()
     market_addr_load_from_github()
     giftcodes_load_from_github()
