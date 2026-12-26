@@ -4238,7 +4238,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-26-0155"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-26-0344"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -8926,6 +8926,42 @@ def book_pms_pages() -> list:
     return _book_pms_pages
 
 
+BOOKPMS2_TS_FILE = "bookpms2_ts.json"
+bookpms2_ts_state = {}
+bookpms2_ts_lock = threading.Lock()
+BOOK_PMS2_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "book_pms2")
+_book_pms2_pages = None
+_book_pms2_tags = None
+
+
+def bookpms2_ts_save_to_github() -> None:
+    # вызывать ТОЛЬКО вне bookpms2_ts_lock
+    _save_json_to_github(BOOKPMS2_TS_FILE, bookpms2_ts_state, bookpms2_ts_lock, "bookpms2_ts")
+
+
+def bookpms2_ts_load_from_github() -> None:
+    loaded = _load_json_from_github(BOOKPMS2_TS_FILE, "bookpms2_ts")
+    if loaded:
+        bookpms2_ts_state.update(loaded)
+
+
+def book_pms2_pages() -> list:
+    """Тексты страниц и теги второго комплекта из book_pms2/pages.json (рядом с bot.py)."""
+    global _book_pms2_pages, _book_pms2_tags
+    if _book_pms2_pages is None:
+        try:
+            data = json.load(io.open(os.path.join(BOOK_PMS2_DIR, "pages.json"),
+                                     encoding="utf-8"))
+            _book_pms2_pages = [str(t) for t in data.get("pages", [])]
+            raw_tags = [str(t) for t in data.get("tags", [])]
+            _book_pms2_tags = (raw_tags if len(raw_tags) == len(_book_pms2_pages)
+                               else ["#книга"] * len(_book_pms2_pages))
+        except Exception as e:
+            print(f"[paint_bot] book_pms2 pages.json не прочитан: {e!r}", flush=True)
+            _book_pms2_pages, _book_pms2_tags = [], []
+    return _book_pms2_pages
+
+
 def _bookpms_access_ok(update: Update) -> bool:
     """Общие правила доступа к /bookPMS и /coverPMS (подтверждено владельцем 24.12):
     ВСЕ чаты — только ПМ и Sumai (остальным тишина); ЛС — только Sumai."""
@@ -9001,6 +9037,64 @@ async def cmd_coverpms(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     except Exception as e:
         logline(f"coverPMS: обложка не ушла ({e!r})")
         await update.message.reply_text(caption)
+
+
+async def cmd_bookpms2(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/bookPMS2 [N] — страница второго комплекта книги (100 листов с разными жанрами).
+    Доступ строго как у /bookPMS (_bookpms_access_ok: только ПМ и Sumai в чатах Песочница
+    и Другое измерение, в ЛС только ПМ и Sumai; остальным тишина).
+    В чатах — не чаще 1 раза в час с ОТДЕЛЬНЫМ таймером от /bookPMS, в ЛС — без лимита.
+    Без номера — случайная страница. В /commandsum и /helpsum не включена."""
+    chat = update.effective_chat
+    if not _bookpms_access_ok(update):
+        return                            # тишина
+    if chat.type != "private":
+        with bookpms2_ts_lock:
+            last = float(bookpms2_ts_state.get(str(chat.id), 0))
+        left = BOOKPMS_CHAT_COOLDOWN_SEC - (time.time() - last)
+        if left > 0:
+            await update.message.reply_text(
+                BOOKPMS_COOLDOWN_TEXT.format(m=math.ceil(left / 60)))
+            return
+    pages = book_pms2_pages()
+    if not pages:
+        await update.message.reply_text("📖 Второй комплект пока недоступен, загляните позже.")
+        return
+    n = 0
+    if context.args:
+        try:
+            n = int(context.args[0])
+        except (ValueError, TypeError):
+            n = 0
+        if not 1 <= n <= len(pages):
+            await update.message.reply_text(
+                f"Страницы с 1 по {len(pages)}. Например: /bookPMS2 12")
+            return
+    if not n:
+        n = random.randint(1, len(pages))
+    tags = _book_pms2_tags or []
+    tag = tags[n - 1] if n - 1 < len(tags) else ""
+    caption = f"📖 «Панда и Маленький Дракон» · стр. {n}/{len(pages)}"
+    if tag:
+        caption += chr(10) + tag
+    img_path = os.path.join(BOOK_PMS2_DIR, "img", f"p{n:02d}.jpg")
+    sent_photo = False
+    try:
+        with open(img_path, "rb") as f:
+            await update.message.reply_photo(photo=f, caption=caption)
+        sent_photo = True
+    except Exception as e:
+        logline(f"bookPMS2: фото не ушло ({e!r}) — текстом")
+    if not sent_photo:
+        try:
+            await update.message.reply_text(caption + chr(10)*2 + pages[n - 1])
+        except Exception as e2:
+            logline(f"bookPMS2: текст тоже не ушёл ({e2!r})")
+            return
+    if chat.type != "private":
+        with bookpms2_ts_lock:
+            bookpms2_ts_state[str(chat.id)] = time.time()
+        bookpms2_ts_save_to_github()
 
 
 async def dm_game_button(context: ContextTypes.DEFAULT_TYPE, user_id: int, text: str, keyboard):
@@ -11919,6 +12013,7 @@ def main() -> None:
     summons_load_from_github()
     presents_load_from_github()
     bookpms_ts_load_from_github()
+    bookpms2_ts_load_from_github()
     anon_load_from_github()
     mirror_all_load_from_github()
     bc_restore_timers = bc_load_from_github()
@@ -11995,6 +12090,7 @@ def main() -> None:
     app.add_handler(CommandHandler("raid", _pm_dm_notice(cmd_levraid, "raid")))
     app.add_handler(CommandHandler("islandrepair", _pm_dm_notice(cmd_islandrepair, "islandrepair")))
     app.add_handler(CommandHandler("bookPMS", cmd_bookpms))
+    app.add_handler(CommandHandler(["bookPMS2", "bookpms2"], cmd_bookpms2))
     app.add_handler(CommandHandler("coverPMS", cmd_coverpms))
     app.add_handler(CommandHandler("present", cmd_present))
     app.add_handler(CommandHandler("skeleton", _pm_dm_notice(cmd_skeleton, "skeleton")))
