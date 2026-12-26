@@ -1675,17 +1675,14 @@
   const LEV_BLK = [['bow', '⚓ Нос'], ['sail', '⛵ Паруса'], ['side', '🛡 Борт'], ['stern', '🌀 Корма']];
   const LEV_TGT = [['eye', '👁 Глаз'], ['gills', '🫧 Жабры'], ['mouth', '👄 Пасть'], ['tail', '🌀 Хвост']];
   function levIcon() {
-    // как у Галеонов: 56px — заметен, но не закрывает карту
-    return L.divIcon({
-      html: '<div class="mk mk-pulse" style="font-size:46px;line-height:1;filter:drop-shadow(0 2px 4px rgba(0,0,0,.5))">🐙</div>',
-      className: 'emoji-marker',
-      iconSize: [56, 56], iconAnchor: [28, 28], popupAnchor: [0, -26],
-    });
+    // картинка как у Галеонов: 56px, тот же роут-паттерн /levimg
+    return L.icon({iconUrl: '/levimg',
+      iconSize: [56, 56], iconAnchor: [28, 28], popupAnchor: [0, -26]});
   }
   function renderLeviathan(lv) {
     if (levMarker) { map.removeLayer(levMarker); levMarker = null; }
     const mk = L.marker([lv.lat, lv.lon], {icon: levIcon()}).addTo(map);
-    mk.bindPopup('<b>Левиафан</b> 🐙<br>HP: <b>' + lv.hp + '/' + lv.max_hp + '</b>'
+    mk.bindPopup('<b>Левиафан</b><br>HP: <b>' + lv.hp + '/' + lv.max_hp + '</b>'
       + (lv.raged ? ' • 🤬 В ЯРОСТИ' : '')
       + (lv.ship_dist != null && lv.ship_dist <= 500
         ? '<br><button onclick="openLevBattle()" style="background:#c0392b;">⚔️ Бой!</button>'
@@ -1740,7 +1737,7 @@
     const bossBar = Math.round(100 * lv.hp / lv.max_hp);
     const shipBar = Math.round(100 * lv.ship_hp / lv.ship_max_hp);
     let html = '<div class="modal-card" style="text-align:center;max-height:88vh;overflow-y:auto;">'
-      + '<b style="font-size:17px;">🐙 Бой с Левиафаном</b>'
+      + '<b style="font-size:17px;"><img src="/levimg" style="width:26px;height:26px;vertical-align:middle"> Бой с Левиафаном</b>'
       + '<div style="margin:10px 0 4px;font-size:14px;">Чудовище: <b>' + lv.hp + '/' + lv.max_hp + ' HP</b>'
       + (lv.raged ? ' • 🤬 в ярости (бьёт на 9)' : '') + '</div>'
       + '<div style="height:12px;border-radius:6px;background:rgba(120,120,120,.3);overflow:hidden;">'
