@@ -4238,7 +4238,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-26-0344"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-26-0410"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -9029,6 +9029,9 @@ async def cmd_coverpms(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     Доступ как у /bookPMS, часового кулдауна нет."""
     if not _bookpms_access_ok(update):
         return                            # тишина
+    if context.args and context.args[0] == "2":
+        await cmd_coverpms2(update, context)
+        return
     cover_path = os.path.join(BOOK_PMS_DIR, "img", "cover.jpg")
     caption = "📖 «Большая панда и маленький дракон» — эксклюзивная подарочная версия"
     try:
@@ -9036,6 +9039,21 @@ async def cmd_coverpms(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             await update.message.reply_photo(photo=f, caption=caption)
     except Exception as e:
         logline(f"coverPMS: обложка не ушла ({e!r})")
+        await update.message.reply_text(caption)
+
+
+async def cmd_coverpms2(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/coverPMS2 (и /coverPMS 2) — обложка комплекта №2 «трое и девять жанров».
+    Доступ как у /bookPMS2 (_bookpms_access_ok), часового кулдауна нет."""
+    if not _bookpms_access_ok(update):
+        return                            # тишина
+    cover_path = os.path.join(BOOK_PMS2_DIR, "img", "cover.jpg")
+    caption = "📖 «Большая панда и маленький дракон» — книга вторая · трое и девять жанров"
+    try:
+        with open(cover_path, "rb") as f:
+            await update.message.reply_photo(photo=f, caption=caption)
+    except Exception as e:
+        logline(f"coverPMS2: обложка не ушла ({e!r})")
         await update.message.reply_text(caption)
 
 
@@ -12092,6 +12110,7 @@ def main() -> None:
     app.add_handler(CommandHandler("bookPMS", cmd_bookpms))
     app.add_handler(CommandHandler(["bookPMS2", "bookpms2"], cmd_bookpms2))
     app.add_handler(CommandHandler("coverPMS", cmd_coverpms))
+    app.add_handler(CommandHandler(["coverPMS2", "coverpms2"], cmd_coverpms2))
     app.add_handler(CommandHandler("present", cmd_present))
     app.add_handler(CommandHandler("skeleton", _pm_dm_notice(cmd_skeleton, "skeleton")))
     app.add_handler(CommandHandler("delpointgeo", _pm_dm_notice(cmd_delpointgeo, "delpointgeo")))
