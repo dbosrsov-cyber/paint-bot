@@ -866,6 +866,14 @@
           + myIsl.level + ') — ищи 🏝️ на карте';
       }
     }
+    if (pzEnabled && !quietMode) {
+      if (m.user === myKey()) {
+        html += '<br><button class="mini-btn" onclick="window.openPersonaCard()">👕 Мой персонаж</button>';
+      } else if (m.persona && m.persona.look) {
+        const _u = btoa(unescape(encodeURIComponent(String(m.user)))).replace(/\+/g,'-').replace(/\//g,'_');
+        html += '<br><button class="mini-btn" onclick="window.openPersonaView(\'' + _u + '\')">👤 Посмотреть образ</button>';
+      }
+    }
     mk.bindPopup(html);
     mk.on('click', () => {
       if (distMode) pickPoint(m);
@@ -1256,7 +1264,8 @@
       + 'font-size:13px;text-shadow:0 1px 3px rgba(0,0,0,.7)">' + whoLine + '</div>'
       + '<button onclick="this.parentNode.parentNode.remove()" style="position:absolute;top:10px;'
       + 'right:12px;background:rgba(255,255,255,.85);border:none;border-radius:50%;width:30px;'
-      + 'height:30px;font-size:15px;cursor:pointer">✕</button></div>';
+      + 'height:30px;font-size:15px;cursor:pointer">✕</button></div>'
+      + (pzEnabled ? '<button onclick="window.openPersonaShopFromMarket()" style="position:absolute;top:10px;left:12px;z-index:2;background:rgba(180,83,9,.95);color:#fff;border:none;border-radius:9px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer">👕 Лавка одежды</button>' : '');
     document.body.appendChild(marketCard);
   }
   window.openMarketCard = openMarketCard;
@@ -3534,6 +3543,7 @@
     const r = await fetch('/geodata?chat=' + chat + '&user=' + encodeURIComponent(myKey()) + '&name=' + encodeURIComponent(userName()) + '&t=' + Date.now());
     const data = await r.json();
     serverMe = data.me || null;
+    pzEnabled = (data.persona_enabled === true);
     Object.values(markers).forEach(m => map.removeLayer(m));
     Object.keys(markers).forEach(k => delete markers[k]);
     Object.values(letterMarkers).forEach(m => map.removeLayer(m));
@@ -3718,6 +3728,887 @@
       mk.setLatLng(shipPosAt(s, nowSec));
     });
   }, 1500);
+// ================= Карточка персонажа (ТОЛЬКО Песочница) =================
+  // Все функции работают только если сервер прислал persona_enabled === true.
+  const PZ_SKINS = ['#fbe2cf', '#f3cda8', '#e3ac80', '#c68652', '#9a623a', '#6e442a'];
+  const PZ_HAIRCOLORS = ['#1c1917', '#4a2c18', '#7c3f1d', '#c2410c', '#eab308', '#a8a29e', '#e11d48', '#2563eb', '#16a34a', '#9333ea'];
+  const PZ_HAIRS = ['Короткая', 'Ёжик', 'Каре', 'Длинные', 'Хвост', 'Кудри', 'Пучок', 'Боковой пробор'];
+  const PZ_FACES = ['Спокойное', 'Улыбка', 'Серьёзное', 'Озорное', 'Удивление', 'Котик'];
+  const PZ_BUILDS = ['Стройное', 'Обычное', 'Широкое'];
+  const PZ_GENDERS = [['m', 'Мужской'], ['f', 'Женский']];
+  const PZ_SLOTS = [
+    ['hat', 'Голова', 'Голова'], ['face', 'Лицо', 'Лицо'],
+    ['torso', 'Торс', 'Торс'], ['hands', 'Руки', 'Руки'],
+    ['legs', 'Штаны', 'Штаны'], ['feet', 'Ноги', 'Обувь'],
+    ['cape', 'Плащ', 'Спина / плащ'], ['talisman', 'Талисман', 'Талисман']
+  ];
+  const PZ_SLOT_MAP = {};
+  PZ_SLOTS.forEach(s => { PZ_SLOT_MAP[s[0]] = s[2]; });
+
+  const PZ_SETS = [
+    {
+      id: 'pir', name: 'Пират', icon: '🏴‍☠️', cur: 'wood', curIcon: '🪵',
+      curName: 'дерево', styleTitle: 'Пиратский капитан',
+      prices: {hat: 30, face: 20, torso: 35, hands: 20, legs: 30, feet: 30, cape: 30, talisman: 15},
+      items: {
+        hat: ['Треуголка пирата', 'Треуголка пиратки'],
+        face: ['Повязка на глаз', 'Повязка на глаз'],
+        torso: ['Мундир капитана', 'Корсет пиратки'],
+        hands: ['Кожаные перчатки', 'Перчатки капитана'],
+        legs: ['Бриджи моряка', 'Юбка с чулками'],
+        feet: ['Сапоги капитана', 'Сапоги пиратки'],
+        cape: ['Плащ капитана', 'Мантия пиратки'],
+        talisman: ['Золотой компас', 'Золотой компас']
+      }
+    },
+    {
+      id: 'biz', name: 'Бизнесмен', icon: '💼', cur: 'zp', curIcon: '☄️',
+      curName: 'ЗП', styleTitle: 'Магнат высшего света',
+      prices: {hat: 15, face: 10, torso: 20, hands: 10, legs: 15, feet: 15, cape: 15, talisman: 10},
+      items: {
+        hat: ['Шляпа-трилби', 'Федора с бантом'],
+        face: ['Очки в титане', 'Очки в золоте'],
+        torso: ['Костюм-тройка', 'Пиджак с блузой'],
+        hands: ['Часы и запонки', 'Золотые часы'],
+        legs: ['Брюки со стрелками', 'Юбка-карандаш'],
+        feet: ['Туфли оксфорды', 'Лодочки на каблуке'],
+        cape: ['Плащ-тренч', 'Тренч-пальто'],
+        talisman: ['Золотой значок', 'Золотая булавка']
+      }
+    },
+    {
+      id: 'sam', name: 'Самурай', icon: '⛩️', cur: 'diamonds', curIcon: '💎',
+      curName: 'измиры', styleTitle: 'Воин пути самурая',
+      prices: {hat: 6, face: 4, torso: 7, hands: 4, legs: 5, feet: 5, cape: 6, talisman: 3},
+      items: {
+        hat: ['Шлем кабуто', 'Кабуто принцессы'],
+        face: ['Маска менпо', 'Маска менпо'],
+        torso: ['Доспех оярои', 'Лёгкий оярои'],
+        hands: ['Наручи котэ', 'Наручи котэ'],
+        legs: ['Хакама', 'Хакама'],
+        feet: ['Сандалии дзори', 'Дзори с защитой'],
+        cape: ['Плащ хаори', 'Хаори сакуры'],
+        talisman: ['Медальон дракона', 'Магатама золота']
+      }
+    }
+  ];
+  const PZ_SET_MAP = {};
+  const PZ_ITEMS = {};
+  PZ_SETS.forEach(s => {
+    PZ_SET_MAP[s.id] = s;
+    PZ_SLOTS.forEach(([sl]) => { PZ_ITEMS[s.id + '_' + sl] = {set: s, slot: sl}; });
+  });
+
+  let pzEnabled = false;
+  let pzModal = null;
+  let pzTab = 'wardrobe';       // 'create' | 'wardrobe' | 'shop' | 'portrait'
+  let pzDraft = null;
+  let pzPreview = {};           // локальная примерка: slot -> item_id (не сохранено на сервере)
+  let pzFilter = 'all';
+  let pzNotice = '';
+  let pzNoticeErr = false;
+  let pzConfirmCreate = false;
+  let pzViewCtx = null;         // данные открытого режима просмотра/портрета
+
+  function pzGeom(look) {
+    const isF = look.gender === 'f';
+    const b = Math.max(0, Math.min(2, look.build || 0));
+    const sw = (isF ? [31, 35, 40] : [38, 44, 50])[b];
+    const ww = sw * (isF ? 0.72 : 0.77);
+    const hw = isF ? sw * 0.96 : sw * 0.84;
+    const lo = hw * 0.5;
+    return {
+      isF, b, sw, ww, hw, lo,
+      lx: 150 - lo, rx: 150 + lo,
+      wxL: 150 - sw - 10, wxR: 150 + sw + 10,
+      lw: isF ? 19 : 22,
+      skin: PZ_SKINS[look.skin % PZ_SKINS.length],
+      hc: PZ_HAIRCOLORS[look.hairColor % PZ_HAIRCOLORS.length]
+    };
+  }
+
+  const PZ_O = ' stroke="#2b2330" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"';
+
+  function pzHairBack(look, gm) {
+    const hc = gm.hc, st = look.hair || 0;
+    let s = '';
+    if (st === 3) {
+      s += `<path d="M 116 52 Q 104 100 108 188 Q 150 204 192 188 Q 196 100 184 52 Q 150 24 116 52 Z" fill="${hc}"${PZ_O}/>`;
+      s += `<path d="M 118 120 L 116 182 M 182 120 L 184 182" stroke="rgba(0,0,0,.18)" stroke-width="3" fill="none"/>`;
+    } else if (st === 4) {
+      s += `<path d="M 172 36 Q 214 52 202 118 Q 196 146 206 158 Q 176 154 180 118 Q 184 74 168 54 Z" fill="${hc}"${PZ_O}/>`;
+    } else if (st === 2) {
+      s += `<path d="M 116 48 Q 108 86 116 102 L 184 102 Q 192 86 184 48 Z" fill="${hc}"${PZ_O}/>`;
+    }
+    return s;
+  }
+
+  function pzCapeItem(itemId, gm) {
+    if (!itemId) return '';
+    const set = itemId.split('_')[0];
+    const x1 = 150 - gm.sw - 2, x2 = 150 + gm.sw + 2;
+    if (set === 'pir') {
+      return `<path d="M ${x1} 124 Q 150 106 ${x2} 124 L ${x2 + 24} 358 Q 150 378 ${x1 - 24} 358 Z" fill="#991b1b"${PZ_O}/>
+        <path d="M ${x1 - 18} 348 Q 150 366 ${x2 + 18} 348" fill="none" stroke="#eab308" stroke-width="3"/>
+        <path d="M ${x1 + 6} 126 L ${x1 - 12} 348 M ${x2 - 6} 126 L ${x2 + 12} 348" stroke="#7f1d1d" stroke-width="4" fill="none"/>`;
+    }
+    if (set === 'biz') {
+      return `<path d="M ${x1 + 4} 124 Q 150 110 ${x2 - 4} 124 L ${x2 + 4} 348 Q 150 360 ${x1 - 4} 348 Z" fill="#c29b6c"${PZ_O}/>
+        <path d="M ${x1} 340 Q 150 352 ${x2} 340" fill="none" stroke="#8c6a3f" stroke-width="2.5"/>`;
+    }
+    // sam
+    return `<path d="M ${x1 - 4} 122 Q 150 104 ${x2 + 4} 122 L ${x2 + 18} 350 Q 150 364 ${x1 - 18} 350 Z" fill="#252b48"${PZ_O}/>
+      <circle cx="${150 - gm.sw * 0.62}" cy="152" r="7" fill="#f59e0b" opacity=".9"/>
+      <circle cx="${150 + gm.sw * 0.62}" cy="152" r="7" fill="#f59e0b" opacity=".9"/>
+      <path d="M ${x1 - 12} 342 Q 150 354 ${x2 + 12} 342" fill="none" stroke="#f59e0b" stroke-width="3"/>`;
+  }
+
+  function pzLegsItem(itemId, gm) {
+    if (!itemId) return '';
+    const set = itemId.split('_')[0];
+    const {ww, hw, lx, rx, lo} = gm;
+    if (itemId === 'pir_legs') {
+      if (gm.isF) {
+        // полосатые чулки под юбкой — рисуются первыми
+        let st = `<path d="M ${lx} 320 L ${lx} 398 M ${rx} 320 L ${rx} 398" stroke="#f3e5c8" stroke-width="${gm.lw}" stroke-linecap="butt"/>`;
+        for (let y = 330; y < 396; y += 13) {
+          st += `<path d="M ${lx - 10} ${y} L ${lx + 10} ${y} M ${rx - 10} ${y} L ${rx + 10} ${y}" stroke="#b91c1c" stroke-width="5"/>`;
+        }
+        st += `<path d="M ${150 - ww - 2} 236 L ${150 + ww + 2} 236 L ${150 + hw + 15} 336 Q 150 345 ${150 - hw - 15} 336 Z" fill="#7f1d1d"${PZ_O}/>
+          <path d="M ${150 - hw - 11} 326 Q 150 335 ${150 + hw + 11} 326" fill="none" stroke="#eab308" stroke-width="2.5"/>
+          <rect x="${150 - ww - 3}" y="234" width="${2 * ww + 6}" height="10" rx="3" fill="#3f2818"${PZ_O}/>`;
+        return st;
+      }
+      return `<path d="M ${150 - hw - 2} 236 L ${150 + hw + 2} 236 L ${150 + hw + 2} 398 L ${150 + 4} 398 L ${150 + 2} 308 L ${150 - 2} 308 L ${150 - 4} 398 L ${150 - hw - 2} 398 Z" fill="#1e3a5f"${PZ_O}/>
+        <path d="M ${lx} 250 L ${lx} 392 M ${rx} 250 L ${rx} 392" stroke="#eab308" stroke-width="2" opacity=".7"/>
+        <rect x="${150 - hw - 2}" y="388" width="${hw - 3}" height="10" fill="#7c4a2d"${PZ_O}/>
+        <rect x="${150 + 3}" y="388" width="${hw - 3}" height="10" fill="#7c4a2d"${PZ_O}/>`;
+    }
+    if (itemId === 'biz_legs') {
+      if (gm.isF) {
+        return `<path d="M ${lx} 330 L ${lx} 400 M ${rx} 330 L ${rx} 400" stroke="rgba(35,35,50,.35)" stroke-width="${gm.lw}"/>
+          <path d="M ${150 - ww - 2} 236 L ${150 + ww + 2} 236 L ${150 + hw + 4} 336 Q 150 341 ${150 - hw - 4} 336 Z" fill="#27272a"${PZ_O}/>
+          <path d="M 150 338 L 150 314" stroke="#52525b" stroke-width="2"/>
+          <path d="M ${150 - ww} 240 L ${150 + ww} 240" stroke="#52525b" stroke-width="2"/>`;
+      }
+      let pin = `<path d="M ${150 - hw - 2} 236 L ${150 + hw + 2} 236 L ${150 + hw + 1} 401 L ${150 + 4} 401 L ${150 + 2} 310 L ${150 - 2} 310 L ${150 - 4} 401 L ${150 - hw - 1} 401 Z" fill="#27272a"${PZ_O}/>`;
+      for (let x = 150 - hw + 5; x <= 150 + hw - 5; x += 8) {
+        if (Math.abs(x - 150) < 5) continue;
+        pin += `<path d="M ${x} 244 L ${x} 396" stroke="rgba(255,255,255,.13)" stroke-width="1"/>`;
+      }
+      pin += `<path d="M ${lx} 256 L ${lx} 397 M ${rx} 256 L ${rx} 397" stroke="#52525b" stroke-width="1.4"/>
+        <rect x="${150 - hw - 2}" y="236" width="${2 * hw + 4}" height="7" fill="#18181b"/><rect x="146" y="236" width="8" height="7" fill="#d4af37"/>`;
+      return pin;
+    }
+    // sam хакама — широкие плиссированные штаны
+    const hem = hw + 14;
+    return `<path d="M ${150 - ww - 2} 236 L ${150 + ww + 2} 236 L ${150 + hem} 394 Q 150 400 ${150 - hem} 394 Z" fill="#2b3358"${PZ_O}/>
+      <path d="M ${150 - lo * 0.7} 244 L ${150 - hem * 0.55} 394 M ${lx} 246 L ${lx - 4} 394 M 150 252 L 150 394 M ${rx} 246 L ${rx + 4} 394 M ${150 + lo * 0.7} 244 L ${150 + hem * 0.55} 394" stroke="#1e2440" stroke-width="2.2"/>
+      <rect x="${150 - ww - 3}" y="234" width="${2 * ww + 6}" height="9" rx="2" fill="#1e2440"${PZ_O}/>`;
+  }
+
+  function pzTorsoItem(itemId, gm) {
+    if (!itemId) return '';
+    const set = itemId.split('_')[0];
+    const {sw, ww, hw, wxL, wxR} = gm;
+    const armL = `M ${150 - sw + 2} 130 L ${wxL} 216`, armR = `M ${150 + sw - 2} 130 L ${wxR} 216`;
+    const body = `M ${150 - sw - 1} 125 L ${150 + sw + 1} 125 L ${150 + ww + 2} 238 L ${150 + hw + 2} 250 Q 150 254 ${150 - hw - 2} 250 L ${150 - ww - 2} 238 Z`;
+    if (itemId === 'pir_torso') {
+      let s = `<path d="${armL}" stroke="#1e3a5f" stroke-width="21" fill="none" stroke-linecap="round"/>
+        <path d="${armR}" stroke="#1e3a5f" stroke-width="21" fill="none" stroke-linecap="round"/>`;
+      if (gm.isF) {
+        s += `<path d="M ${150 - ww - 5} 158 Q ${150 - ww / 2} 146 150 160 Q ${150 + ww / 2} 146 ${150 + ww + 5} 158 L ${150 + ww + 3} 238 L ${150 - ww - 3} 238 Z" fill="#b91c1c"${PZ_O}/>
+          <path d="M ${150 - ww + 3} 160 L ${150 - ww + 5} 236 M 150 161 L 150 236 M ${150 + ww - 3} 160 L ${150 + ww - 5} 236" stroke="#eab308" stroke-width="1.8"/>
+          <path d="M 138 168 L 162 176 M 162 168 L 138 176 M 138 182 L 162 190 M 162 182 L 138 190" stroke="#fde68a" stroke-width="1.4"/>`;
+      } else {
+        s += `<path d="${body}" fill="#1e3a5f"${PZ_O}/>
+          <path d="M ${150 - sw + 6} 126 L 150 184 L ${150 + sw - 6} 126 L ${150 + sw - 2} 236 L 150 236 L ${150 - sw + 2} 236 Z" fill="#991b1b" opacity=".0"/>
+          <path d="M 136 126 L 150 168 L 164 126 Z" fill="#f8fafc"${PZ_O}/>
+          <path d="M ${150 - sw + 2} 125 L 142 126 L 150 188 L ${150 - ww} 168 Z M ${150 + sw - 2} 125 L 158 126 L 150 188 L ${150 + ww} 168 Z" fill="#b91c1c"${PZ_O}/>`;
+      }
+      // золотые эполеты на плечах
+      s += `<ellipse cx="${150 - sw + 5}" cy="126" rx="10" ry="5" fill="#eab308"${PZ_O}/>
+        <ellipse cx="${150 + sw - 5}" cy="126" rx="10" ry="5" fill="#eab308"${PZ_O}/>`;
+      s += `<rect x="${150 - ww - 4}" y="232" width="${2 * ww + 8}" height="11" rx="2" fill="#4a2c18"${PZ_O}/>
+        <rect x="144" y="233" width="12" height="9" rx="1" fill="#eab308" stroke="#78350f" stroke-width="1.5"/>`;
+      if (!gm.isF) {
+        s += `<circle cx="142" cy="200" r="2.4" fill="#eab308"/><circle cx="158" cy="200" r="2.4" fill="#eab308"/>
+          <circle cx="144" cy="214" r="2.4" fill="#eab308"/><circle cx="156" cy="214" r="2.4" fill="#eab308"/>`;
+      }
+      return s;
+    }
+    if (itemId === 'biz_torso') {
+      let s = `<path d="${armL}" stroke="#27272a" stroke-width="20" fill="none" stroke-linecap="round"/>
+        <path d="${armR}" stroke="#27272a" stroke-width="20" fill="none" stroke-linecap="round"/>
+        <path d="${body}" fill="#27272a"${PZ_O}/>`;
+      if (gm.isF) {
+        s += `<path d="M ${150 - 14} 126 L 150 166 L ${150 + 14} 126 Z" fill="#ffffff"/>
+          <path d="M 138 148 Q 150 160 162 148 Q 160 170 150 174 Q 140 170 138 148 Z" fill="#991b1b"${PZ_O}/>`;
+      } else {
+        s += `<path d="M ${150 - 13} 125 L 150 172 L ${150 + 13} 125 Z" fill="#ffffff"${PZ_O}/>
+          <path d="M 147 134 L 153 134 L 155 196 L 150 204 L 145 196 Z" fill="#991b1b" stroke="#450a0a" stroke-width="1"/>
+          <rect x="${150 + hw * 0.35}" y="148" width="10" height="5" fill="#f8fafc"/>`;
+      }
+      s += `<path d="M ${150 - sw + 2} 125 L 138 125 L 148 174 L ${150 - ww} 160 Z M ${150 + sw - 2} 125 L 162 125 L 152 174 L ${150 + ww} 160 Z" fill="#3f3f46"${PZ_O}/>
+        <circle cx="150" cy="192" r="2.2" fill="#d4af37"/><circle cx="150" cy="212" r="2.2" fill="#d4af37"/>`;
+      return s;
+    }
+    // sam оярои
+    let s = `<path d="${armL}" stroke="#1e2440" stroke-width="18" fill="none" stroke-linecap="round"/>
+      <path d="${armR}" stroke="#1e2440" stroke-width="18" fill="none" stroke-linecap="round"/>
+      <path d="${body}" fill="#1e293b"${PZ_O}/>`;
+    for (let y = 140; y <= 228; y += 22) {
+      s += `<path d="M ${150 - sw} ${y} Q 150 ${y + 8} ${150 + sw} ${y}" stroke="#dc2626" stroke-width="3.5" fill="none"/>
+        <path d="M ${150 - sw + 3} ${y - 5} L ${150 + sw - 3} ${y - 5}" stroke="#f59e0b" stroke-width="1.4" opacity=".85"/>`;
+    }
+    s += `<path d="M 134 124 L 150 141 L 166 124 L 159 124 L 150 133 L 141 124 Z" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.4"/>`;
+    // содэ — большие наплечники
+    const sxL = 150 - sw - 14, sxR = 150 + sw - 2;
+    s += `<rect x="${sxL}" y="120" width="28" height="50" rx="6" fill="#334155"${PZ_O}/>
+      <rect x="${sxR}" y="120" width="28" height="50" rx="6" fill="#334155"${PZ_O}/>`;
+    for (let y = 132; y <= 160; y += 14) {
+      s += `<path d="M ${sxL + 2} ${y} L ${sxL + 26} ${y} M ${sxR + 2} ${y} L ${sxR + 26} ${y}" stroke="#dc2626" stroke-width="3"/>`;
+    }
+    s += `<rect x="${sxL}" y="118" width="28" height="6" rx="2" fill="#f59e0b" stroke="#78350f" stroke-width="1.4"/>
+      <rect x="${sxR}" y="118" width="28" height="6" rx="2" fill="#f59e0b" stroke="#78350f" stroke-width="1.4"/>`;
+    return s;
+  }
+
+  function pzHandsItem(itemId, gm) {
+    if (!itemId) return '';
+    const {wxL, wxR} = gm;
+    if (itemId === 'pir_hands') {
+      return `<rect x="${wxL - 9}" y="216" width="18" height="24" rx="5" fill="#6b3e26"${PZ_O}/>
+        <rect x="${wxR - 9}" y="216" width="18" height="24" rx="5" fill="#6b3e26"${PZ_O}/>
+        <path d="M ${wxL - 9} 222 L ${wxL + 9} 222 M ${wxR - 9} 222 L ${wxR + 9} 222" stroke="#eab308" stroke-width="2.4"/>
+        <path d="M ${wxL - 9} 235 L ${wxL + 9} 235 M ${wxR - 9} 235 L ${wxR + 9} 235" stroke="#4a2c18" stroke-width="2"/>`;
+    }
+    if (itemId === 'biz_hands') {
+      return `<rect x="${wxL - 9}" y="214" width="18" height="6" fill="#ffffff"${PZ_O}/>
+        <rect x="${wxR - 9}" y="214" width="18" height="6" fill="#ffffff"${PZ_O}/>
+        <rect x="${wxL - 9}" y="226" width="18" height="5" fill="#78350f"/>
+        <circle cx="${wxL}" cy="228.5" r="6" fill="#d4af37" stroke="#78350f" stroke-width="1.6"/>
+        <circle cx="${wxL}" cy="228.5" r="3" fill="#fef3c7"/>
+        <circle cx="${wxR}" cy="224" r="2.6" fill="#d4af37" stroke="#78350f" stroke-width="1"/>`;
+    }
+    // sam kote
+    return `<rect x="${wxL - 9.5}" y="204" width="19" height="40" rx="6" fill="#1e293b"${PZ_O}/>
+      <rect x="${wxR - 9.5}" y="204" width="19" height="40" rx="6" fill="#1e293b"${PZ_O}/>
+      <path d="M ${wxL - 9} 214 L ${wxL + 9} 214 M ${wxL - 9} 224 L ${wxL + 9} 224 M ${wxL - 9} 234 L ${wxL + 9} 234" stroke="#dc2626" stroke-width="2.5"/>
+      <path d="M ${wxR - 9} 214 L ${wxR + 9} 214 M ${wxR - 9} 224 L ${wxR + 9} 224 M ${wxR - 9} 234 L ${wxR + 9} 234" stroke="#dc2626" stroke-width="2.5"/>`;
+  }
+
+  function pzFaceItem(itemId) {
+    if (!itemId) return '';
+    if (itemId === 'pir_face') {
+      return `<path d="M 123 51 L 177 61" stroke="#1c1917" stroke-width="2.6"/>
+        <circle cx="139" cy="67" r="7.8" fill="#1c1917" stroke="#0c0a09" stroke-width="1.5"/>
+        <circle cx="137" cy="65" r="2" fill="#44403c"/>`;
+    }
+    if (itemId === 'biz_face') {
+      const col = '#a16207';
+      return `<rect x="129" y="59.5" width="19" height="14" rx="4" fill="rgba(186,230,253,.2)" stroke="${col}" stroke-width="2.3"/>
+        <rect x="152" y="59.5" width="19" height="14" rx="4" fill="rgba(186,230,253,.2)" stroke="${col}" stroke-width="2.3"/>
+        <path d="M 148 65 L 152 65 M 129 63 L 123 60 M 171 63 L 177 60" stroke="${col}" stroke-width="2.2" fill="none"/>`;
+    }
+    // sam менпо — закрывает нижнюю часть лица, глаза открыты
+    return `<path d="M 126 74 Q 150 80 174 74 Q 175 96 150 102 Q 125 96 126 74 Z" fill="#b91c1c"${PZ_O}/>
+      <path d="M 144 74 L 150 78 L 156 74" fill="none" stroke="#7f1d1d" stroke-width="2"/>
+      <path d="M 134 86 Q 150 92 166 86 L 164 92 Q 150 96 136 92 Z" fill="#fef2f2" stroke="#7f1d1d" stroke-width="1.4"/>
+      <path d="M 142 88 L 142 93 M 150 89 L 150 94 M 158 88 L 158 93" stroke="#7f1d1d" stroke-width="1.3"/>`;
+  }
+
+  function pzHatItem(itemId, gm) {
+    if (!itemId) return '';
+    if (itemId === 'pir_hat') {
+      let s = `<path d="M 98 43 Q 118 14 150 22 Q 182 14 202 43 Q 150 55 98 43 Z" fill="#3f2818"${PZ_O}/>
+        <path d="M 102 42 Q 120 19 150 26 Q 180 19 198 42" fill="none" stroke="#eab308" stroke-width="2.2"/>
+        <circle cx="150" cy="35" r="5" fill="#f8fafc"/><circle cx="148" cy="34" r="1.2" fill="#1c1917"/><circle cx="152" cy="34" r="1.2" fill="#1c1917"/>`;
+      if (gm.isF) {
+        s += `<path d="M 118 30 Q 96 4 106 2 Q 120 10 124 30 Z" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.6"/>`;
+      }
+      return s;
+    }
+    if (itemId === 'biz_hat') {
+      const band = gm.isF ? '#991b1b' : '#18181b';
+      return `<ellipse cx="150" cy="42" rx="55" ry="9" fill="#27272a"${PZ_O}/>
+        <path d="M 121 41 Q 122 12 138 11 Q 150 15 162 11 Q 178 12 179 41 Z" fill="#3f3f46"${PZ_O}/>
+        <path d="M 121.5 33 L 178.5 33 L 179 41 L 121 41 Z" fill="${band}"/>
+        ${gm.isF ? `<path d="M 174 33 L 186 26 L 185 38 Z" fill="#991b1b" stroke="#450a0a" stroke-width="1.4"/>` : ''}`;
+    }
+    // sam кабуто
+    return `<path d="M 116 42 Q 114 20 150 19 Q 186 20 184 42 Z" fill="#1f2937"${PZ_O}/>
+      <path d="M 110 34 L 124 36 L 120 56 L 104 54 Z M 190 34 L 176 36 L 180 56 L 196 54 Z" fill="#334155" stroke="#d97706" stroke-width="2"/>
+      <path d="M 128 36 Q 104 4 120 2 Q 122 22 150 21 Q 178 22 180 2 Q 196 4 172 36 Q 150 28 128 36 Z" fill="#f59e0b" stroke="#78350f" stroke-width="2" stroke-linejoin="round"/>
+      <circle cx="150" cy="32" r="4" fill="#f59e0b" stroke="#78350f" stroke-width="1.4"/>`;
+  }
+
+  function pzTalismanItem(itemId) {
+    if (!itemId) return '';
+    if (itemId === 'pir_talisman') {
+      return `<path d="M 136 125 Q 150 152 164 125" fill="none" stroke="#4a2c18" stroke-width="2.2"/>
+        <circle cx="150" cy="155" r="9.5" fill="#eab308" stroke="#78350f" stroke-width="2"/>
+        <path d="M 146 159 L 154 151 M 154 159 L 146 151" stroke="#78350f" stroke-width="1.8"/>`;
+    }
+    if (itemId === 'biz_talisman') {
+      return `<path d="M 169 153 Q 152 176 128 166" fill="none" stroke="#d4af37" stroke-width="1.6"/>
+        <path d="M 168 144 L 174 151 L 168 158 L 162 151 Z" fill="#fbbf24" stroke="#92400e" stroke-width="1.6"/>`;
+    }
+    return `<path d="M 136 125 Q 150 150 164 125" fill="none" stroke="#dc2626" stroke-width="2.2"/>
+      <circle cx="150" cy="152" r="9" fill="#b91c1c" stroke="#f59e0b" stroke-width="2.4"/>
+      <path d="M 147 148 Q 154 146 153 153 Q 150 156 148 152" fill="#fde68a"/>`;
+  }
+
+  function pzHairFront(look, gm) {
+    const hc = gm.hc, st = look.hair || 0;
+    let s = '';
+    if (st === 0) {
+      s = `<path d="M 121 64 Q 116 30 150 30 Q 184 30 179 64 Q 172 47 158 48 Q 140 52 122 52 Z" fill="${hc}"${PZ_O}/>
+        <path d="M 120 56 L 125 56 L 124 75 L 120 73 Z M 180 56 L 175 56 L 176 75 L 180 73 Z" fill="${hc}"/>`;
+    } else if (st === 1) {
+      s = `<path d="M 119 62 L 114 40 L 126 42 L 126 24 L 138 34 L 145 18 L 153 31 L 164 20 L 168 36 L 183 30 L 178 48 L 183 60 Q 166 45 150 47 Q 132 45 119 62 Z" fill="${hc}"${PZ_O}/>`;
+    } else if (st === 2) {
+      s = `<path d="M 115 95 L 115 54 Q 118 28 150 28 Q 182 28 185 54 L 185 95 L 174 95 Q 175 72 171 53 Q 148 57 126 50 Q 124 72 126 95 Z" fill="${hc}"${PZ_O}/>`;
+    } else if (st === 3) {
+      s = `<path d="M 118 62 Q 116 30 150 30 Q 184 30 182 62 Q 168 46 150 50 Q 130 44 118 62 Z" fill="${hc}"${PZ_O}/>
+        <path d="M 119 52 L 126 52 L 124 108 L 117 106 Z M 181 52 L 174 52 L 176 108 L 183 106 Z" fill="${hc}"${PZ_O}/>`;
+    } else if (st === 4) {
+      s = `<path d="M 120 62 Q 118 30 150 30 Q 182 30 180 62 Q 160 40 132 52 Z" fill="${hc}"${PZ_O}/>
+        <circle cx="174" cy="33" r="4.5" fill="#ef4444" stroke="#7f1d1d" stroke-width="1.5"/>`;
+    } else if (st === 5) {
+      s = `<g fill="${hc}" stroke="#2b2330" stroke-width="2">` +
+        [[121, 47], [127, 35], [139, 29], [152, 28], [165, 31], [175, 40], [179, 51]]
+          .map(c => `<circle cx="${c[0]}" cy="${c[1]}" r="10"/>`).join('') + `</g>
+        <path d="M 122 54 Q 138 45 150 50 Q 164 44 178 54 L 176 49 Q 150 36 124 49 Z" fill="${hc}"/>`;
+    } else if (st === 6) {
+      s = `<circle cx="150" cy="23" r="12" fill="${hc}"${PZ_O}/>
+        <path d="M 120 60 Q 120 32 150 32 Q 180 32 180 60 Q 150 44 120 60 Z" fill="${hc}"${PZ_O}/>
+        <path d="M 132 22 L 168 24" stroke="#eab308" stroke-width="2.5" stroke-linecap="round"/>`;
+    } else {
+      s = `<path d="M 120 63 Q 118 29 150 29 Q 182 29 180 62 Q 162 38 128 52 Z" fill="${hc}"${PZ_O}/>`;
+    }
+    return s;
+  }
+
+  function pzFaceBase(look, gm) {
+    const f = look.face || 0, ink = '#2b2330';
+    let eyes = '';
+    if (f === 1) {
+      eyes = `<path d="M 133 67 Q 139 60 145 67 M 155 67 Q 161 60 167 67" fill="none" stroke="${ink}" stroke-width="2.5" stroke-linecap="round"/>`;
+    } else if (f === 2) {
+      eyes = `<circle cx="139" cy="67" r="3.1" fill="${ink}"/><circle cx="161" cy="67" r="3.1" fill="${ink}"/>
+        <path d="M 133 64 L 145 65 M 155 65 L 167 64" stroke="${ink}" stroke-width="2.4"/>`;
+    } else if (f === 3) {
+      eyes = `<circle cx="139" cy="67" r="3.5" fill="${ink}"/><circle cx="161" cy="67" r="3.5" fill="${ink}"/>
+        <circle cx="140.2" cy="65.8" r="1.1" fill="#fff"/><circle cx="162.2" cy="65.8" r="1.1" fill="#fff"/>
+        <path d="M 133 60 Q 139 57 144 60 M 155 59 Q 161 55 166 57" fill="none" stroke="${ink}" stroke-width="2"/>`;
+    } else if (f === 4) {
+      eyes = `<circle cx="139" cy="67" r="5" fill="#fff" stroke="${ink}" stroke-width="1.8"/><circle cx="161" cy="67" r="5" fill="#fff" stroke="${ink}" stroke-width="1.8"/>
+        <circle cx="139" cy="67" r="2.4" fill="${ink}"/><circle cx="161" cy="67" r="2.4" fill="${ink}"/>
+        <path d="M 133 58 L 145 57 M 155 57 L 167 58" stroke="${ink}" stroke-width="1.8"/>`;
+    } else if (f === 5) {
+      eyes = `<path d="M 132 66 Q 136 62 140 66 Q 142 69 145 66 M 155 66 Q 158 69 160 66 Q 164 62 168 66" fill="none" stroke="${ink}" stroke-width="2.2" stroke-linecap="round"/>`;
+    } else {
+      eyes = `<circle cx="139" cy="67" r="3.4" fill="${ink}"/><circle cx="161" cy="67" r="3.4" fill="${ink}"/>
+        <circle cx="140.2" cy="65.8" r="1.1" fill="#fff"/><circle cx="162.2" cy="65.8" r="1.1" fill="#fff"/>
+        <path d="M 134 60 L 144 60 M 156 60 L 166 60" stroke="${ink}" stroke-width="2" stroke-linecap="round"/>`;
+    }
+    let mouth = '';
+    if (f === 1) mouth = `<path d="M 141 80 Q 150 91 159 80 Z" fill="#9f1239" stroke="${ink}" stroke-width="1.8"/>`;
+    else if (f === 2) mouth = `<path d="M 144 84 L 156 84" stroke="${ink}" stroke-width="2.2" stroke-linecap="round"/>`;
+    else if (f === 3) mouth = `<path d="M 143 82 Q 151 87 158 80" fill="none" stroke="${ink}" stroke-width="2.2" stroke-linecap="round"/>`;
+    else if (f === 4) mouth = `<circle cx="150" cy="83" r="4" fill="#9f1239" stroke="${ink}" stroke-width="1.8"/>`;
+    else if (f === 5) mouth = `<path d="M 143 81 Q 146 86 150 82 Q 154 86 157 81" fill="none" stroke="${ink}" stroke-width="2" stroke-linecap="round"/>`;
+    else mouth = `<path d="M 143 81 Q 150 87 157 81" fill="none" stroke="${ink}" stroke-width="2.2" stroke-linecap="round"/>`;
+    return `<rect x="141" y="92" width="18" height="28" rx="5" fill="${gm.skin}"${PZ_O}/>
+      <circle cx="122" cy="69" r="6" fill="${gm.skin}"${PZ_O}/><circle cx="178" cy="69" r="6" fill="${gm.skin}"${PZ_O}/>
+      <ellipse cx="150" cy="67" rx="28" ry="32" fill="${gm.skin}"${PZ_O}/>
+      ${gm.isF ? '<ellipse cx="133" cy="77" rx="6" ry="3.5" fill="#f472b6" opacity=".32"/><ellipse cx="167" cy="77" rx="6" ry="3.5" fill="#f472b6" opacity=".32"/>' : ''}
+      ${eyes}${mouth}`;
+  }
+
+  function pzSlotLayer(itemId, slot, gm) {
+    if (!itemId) return '';
+    if (slot === 'cape') return pzCapeItem(itemId, gm);
+    if (slot === 'legs') return pzLegsItem(itemId, gm);
+    if (slot === 'torso') return pzTorsoItem(itemId, gm);
+    if (slot === 'hands') return pzHandsItem(itemId, gm);
+    if (slot === 'face') return pzFaceItem(itemId);
+    if (slot === 'hat') return pzHatItem(itemId, gm);
+    if (slot === 'talisman') return pzTalismanItem(itemId);
+    if (slot === 'feet') {
+      const {lx, rx} = gm;
+      const one = (x) => {
+        if (itemId === 'pir_feet') {
+          return `<rect x="${x - 12.5}" y="382" width="25" height="28" rx="4" fill="#6b3e26"${PZ_O}/>
+            <rect x="${x - 13.5}" y="381" width="27" height="8" rx="3" fill="#8c5536"${PZ_O}/>
+            <rect x="${x - 13}" y="403" width="26" height="21" rx="6" fill="#5b341e"${PZ_O}/>
+            <rect x="${x - 13.5}" y="419" width="27" height="5" rx="2" fill="#292524"/>
+            <rect x="${x - 3}" y="391" width="6" height="5" fill="#eab308"/>`;
+        }
+        if (itemId === 'biz_feet') {
+          if (gm.isF) {
+            return `<path d="M ${x - 10} 403 Q ${x} 398 ${x + 10} 403 L ${x + 12} 417 L ${x + 5} 419 L ${x + 5} 424 L ${x + 1} 424 L ${x + 1} 419 L ${x - 11} 419 Z" fill="#7f1d1d"${PZ_O}/>
+              <path d="M ${x - 8} 405 Q ${x} 402 ${x + 8} 405" stroke="#d4af37" stroke-width="1.6" fill="none"/>`;
+          }
+          return `<path d="M ${x - 11} 398 L ${x + 11} 398 L ${x + 13} 417 Q ${x + 13} 423 ${x + 6} 423 L ${x - 11} 423 Q ${x - 14} 423 ${x - 13} 415 Z" fill="#18181b"${PZ_O}/>
+            <path d="M ${x - 12} 409 L ${x + 11} 409" stroke="#52525b" stroke-width="1.6"/>
+            <rect x="${x - 14}" y="419" width="27" height="5" rx="2" fill="#09090b"/>`;
+        }
+        // sam suneate + tabi + waraji
+        return `<rect x="${x - 9}" y="368" width="18" height="31" rx="5" fill="#1e293b"${PZ_O}/>
+          <path d="M ${x - 8} 378 L ${x + 8} 378 M ${x - 8} 388 L ${x + 8} 388" stroke="#dc2626" stroke-width="2"/>
+          <path d="M ${x - 10} 398 Q ${x} 394 ${x + 10} 398 L ${x + 10} 420 L ${x - 10} 420 Z" fill="#111827"${PZ_O}/>
+          <rect x="${x - 12}" y="419" width="24" height="5" rx="2" fill="#d4b483" stroke="#78350f" stroke-width="1.4"/>
+          <path d="M ${x - 8} 400 L ${x + 7} 409 M ${x + 8} 400 L ${x - 7} 409" stroke="#d4b483" stroke-width="1.5"/>`;
+      };
+      return one(lx) + one(rx);
+    }
+    return '';
+  }
+
+  function personaSVG(look, wearing, opts) {
+    opts = opts || {};
+    const gm = pzGeom(look || {gender: 'm'});
+    wearing = wearing || {};
+    let s = '';
+    if (opts.bg !== false) {
+      s += `<defs><radialGradient id="pzgBg" cx="50%" cy="38%" r="68%">
+        <stop offset="0%" stop-color="#fff7e6"/><stop offset="100%" stop-color="#e2e8f0"/></radialGradient></defs>
+        <rect x="4" y="4" width="292" height="442" rx="22" fill="url(#pzgBg)" stroke="#cbd5e1" stroke-width="2"/>`;
+    }
+    s += `<ellipse cx="150" cy="425" rx="68" ry="9" fill="rgba(15,23,42,.16)"/>`;
+    s += pzHairBack(look || {hair: 0}, gm);
+    s += pzCapeItem(wearing.cape, gm);
+    // базовые ноги и таз
+    s += `<rect x="${150 - gm.hw}" y="232" width="${2 * gm.hw}" height="28" fill="${gm.skin}"/>
+      <path d="M ${gm.lx} 246 L ${gm.lx} 402 M ${gm.rx} 246 L ${gm.rx} 402" stroke="${gm.skin}" stroke-width="${gm.lw}" stroke-linecap="butt"/>`;
+    s += pzLegsItem(wearing.legs, gm);
+    // базовый торс и руки (кожа)
+    s += `<path d="M ${150 - gm.sw} 126 L ${150 + gm.sw} 126 L ${150 + gm.ww} 236 L ${150 + gm.hw} 256 L ${150 - gm.hw} 256 L ${150 - gm.ww} 236 Z" fill="${gm.skin}"/>`;
+    s += `<path d="M ${150 - gm.sw + 2} 130 L ${gm.wxL} 236 M ${150 + gm.sw - 2} 130 L ${gm.wxR} 236" stroke="${gm.skin}" stroke-width="15" stroke-linecap="round"/>
+      <circle cx="${gm.wxL}" cy="246" r="7.5" fill="${gm.skin}"/><circle cx="${gm.wxR}" cy="246" r="7.5" fill="${gm.skin}"/>`;
+    s += pzTorsoItem(wearing.torso, gm);
+    s += pzHandsItem(wearing.hands, gm);
+    s += pzFeetBaseCheck(wearing.feet);
+    s += pzSlotLayer(wearing.feet, 'feet', gm);
+    s += pzFaceBase(look || {gender: 'm', face: 0}, gm);
+    s += pzHairFront(look || {hair: 0}, gm);
+    s += pzFaceItem(wearing.face);
+    s += pzHatItem(wearing.hat, gm);
+    s += pzTalismanItem(wearing.talisman);
+    const vb = opts.viewBox || '0 0 300 450';
+    const w = opts.width || '100%';
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" width="${w}" style="display:block">${s}</svg>`;
+  }
+  function pzFeetBaseCheck() { return ''; }
+
+  const PZ_ICON_VB = {
+    hat: '94 -2 112 62', face: '112 46 76 58', torso: '68 106 164 150',
+    hands: '74 198 152 56', legs: '96 228 108 176', feet: '102 362 96 64',
+    cape: '86 104 128 274', talisman: '118 122 64 44'
+  };
+
+  function pzItemIcon(itemId, gender) {
+    const info = PZ_ITEMS[itemId];
+    if (!info) return '';
+    const gm = pzGeom({gender: gender || 'm', build: 1});
+    const inner = pzSlotLayer(itemId, info.slot, gm);
+    const bg = `<rect x="0" y="-50" width="400" height="560" fill="#f8fafc"/>`;
+    return `<svg viewBox="${PZ_ICON_VB[info.slot]}" width="100%" height="100%" style="display:block">${bg}${inner}</svg>`;
+  }
+
+  function pzItemName(itemId, gender) {
+    const info = PZ_ITEMS[itemId];
+    if (!info) return '';
+    const pair = info.set.items[info.slot];
+    return (gender === 'f' ? pair[1] : pair[0]);
+  }
+
+  function pzStyleTitle(wearing) {
+    wearing = wearing || {};
+    const w = PZ_SLOTS.map(s => wearing[s[0]] || '').filter(Boolean);
+    if (!w.length) return 'Начальный образ';
+    for (const s of PZ_SETS) {
+      if (PZ_SLOTS.every(([sl]) => wearing[sl] === s.id + '_' + sl)) return s.styleTitle + ' ' + s.icon;
+    }
+    // преобладающий сет
+    let best = null, bestN = 0;
+    for (const s of PZ_SETS) {
+      const n = w.filter(id => id.startsWith(s.id + '_')).length;
+      if (n > bestN) { bestN = n; best = s; }
+    }
+    return bestN >= 4 ? 'Свой стиль · дух «' + best.name + '»' : 'Свой стиль ✨';
+  }
+
+  // ---------------- Серверные вызовы ----------------
+  async function pzPost(path, body) {
+    const r = await fetch(path, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(Object.assign({chat: chat, user: myKey(), name: userName()}, body))
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ('ошибка ' + r.status));
+    return d;
+  }
+
+  function pzMeMarker() {
+    return (lastMarkers || []).find(m => m.user === myKey()) || null;
+  }
+
+  function pzEnsureModal() {
+    if (pzModal && document.body.contains(pzModal)) return pzModal;
+    pzModal = document.createElement('div');
+    pzModal.style.cssText = 'position:fixed;inset:0;z-index:100002;background:rgba(8,15,28,.74);'
+      + 'display:flex;align-items:center;justify-content:center;padding:10px;';
+    document.body.appendChild(pzModal);
+    return pzModal;
+  }
+
+  function pzClose() {
+    if (pzModal) { pzModal.remove(); pzModal = null; }
+    pzPreview = {}; pzConfirmCreate = false; pzNotice = '';
+  }
+
+  function pzShell(title, bodyHtml, maxW) {
+    const m = pzEnsureModal();
+    m.innerHTML = '<div style="width:100%;max-width:' + (maxW || 540) + 'px;max-height:94vh;display:flex;'
+      + 'flex-direction:column;background:#f6f1e7;color:#1f2937;border-radius:18px;overflow:hidden;'
+      + 'box-shadow:0 24px 70px rgba(0,0,0,.6);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif">'
+      + '<div style="background:#1e293b;color:#f8fafc;padding:11px 14px;display:flex;align-items:center;justify-content:space-between">'
+      + '<div style="font-weight:700;font-size:16px">' + title + '</div>'
+      + '<button onclick="window.pzClose()" style="background:rgba(255,255,255,.14);color:#fff;border:none;'
+      + 'border-radius:50%;width:30px;height:30px;font-size:15px;cursor:pointer">✕</button></div>'
+      + '<div style="overflow-y:auto;padding:12px">' + bodyHtml + '</div></div>';
+  }
+
+  function pzNoticeHtml() {
+    if (!pzNotice) return '';
+    return '<div style="margin:0 0 10px;padding:9px 11px;border-radius:10px;font-size:13px;line-height:1.45;'
+      + (pzNoticeErr ? 'background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;'
+        : 'background:#dcfce7;color:#166534;border:1px solid #86efac;') + '">'
+      + escapeHtml(pzNotice) + '</div>';
+  }
+
+  // ---------------- Мастер создания (один раз навсегда) ----------------
+  function pzOpenCreate() {
+    pzDraft = pzDraft || {gender: 'm', build: 1, skin: 1, face: 0, hair: 0, hairColor: 1};
+    pzTab = 'create';
+    pzRender();
+  }
+
+  function pzChip(label, active, onclick) {
+    return '<button onclick="' + onclick + '" style="padding:6px 10px;border-radius:9px;font-size:12px;'
+      + 'cursor:pointer;border:1.5px solid ' + (active ? '#1e3a8a;background:#1e3a8a;color:#fff'
+        : '#cbd5e1;background:#fff;color:#1f2937') + '">' + label + '</button>';
+  }
+
+  function pzRenderCreate() {
+    const d = pzDraft;
+    let h = pzNoticeHtml()
+      + '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">'
+      + '<div style="width:165px;flex:0 0 165px">' + personaSVG(d, {}) + '</div>'
+      + '<div style="flex:1;min-width:200px">'
+      + '<div style="font-size:14px;font-weight:700;margin-bottom:6px">1. Пол персонажа</div>'
+      + '<div style="display:flex;gap:6px;margin-bottom:12px">'
+      + pzChip('Мужской (М)', d.gender === 'm', "window.pzSetLook('gender','m')")
+      + pzChip('Женский (Ж)', d.gender === 'f', "window.pzSetLook('gender','f')") + '</div>'
+      + '<div style="font-size:13px;font-weight:700;margin-bottom:6px">2. Фигура / телосложение</div>'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">'
+      + PZ_BUILDS.map((n, i) => pzChip(n, d.build === i, 'window.pzSetLook(\'build\',' + i + ')')).join('') + '</div>'
+      + '<div style="font-size:13px;font-weight:700;margin-bottom:6px">3. Оттенок кожи</div>'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:4px">'
+      + PZ_SKINS.map((c, i) => '<button onclick="window.pzSetLook(\'skin\',' + i + ')" style="width:28px;height:28px;'
+        + 'border-radius:50%;background:' + c + ';cursor:pointer;border:3px solid ' + (d.skin === i ? '#1e3a8a' : '#cbd5e1') + '"></button>').join('')
+      + '</div></div></div>'
+      + '<div style="margin-top:10px;font-size:13px;font-weight:700;margin-bottom:6px">4. Лицо</div>'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">'
+      + PZ_FACES.map((n, i) => pzChip(n, d.face === i, 'window.pzSetLook(\'face\',' + i + ')')).join('') + '</div>'
+      + '<div style="font-size:13px;font-weight:700;margin-bottom:6px">5. Причёска</div>'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">'
+      + PZ_HAIRS.map((n, i) => pzChip(n, d.hair === i, 'window.pzSetLook(\'hair\',' + i + ')')).join('') + '</div>'
+      + '<div style="font-size:13px;font-weight:700;margin-bottom:6px">6. Цвет волос</div>'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">'
+      + PZ_HAIRCOLORS.map((c, i) => '<button onclick="window.pzSetLook(\'hairColor\',' + i + ')" style="width:28px;height:28px;'
+        + 'border-radius:50%;background:' + c + ';cursor:pointer;border:3px solid ' + (d.hairColor === i ? '#1e3a8a' : '#cbd5e1') + '"></button>').join('')
+      + '</div>'
+      + '<div style="background:#fef3c7;border:1px solid #f59e0b;color:#92400e;border-radius:10px;padding:9px 11px;font-size:12.5px;line-height:1.5;margin-bottom:10px">'
+      + '⚠️ <b>Один раз и навсегда:</b> пол, фигуру и внешность после создания изменить будет нельзя. '
+      + 'Одежду можно будет менять сколько угодно, а магазин покажет вещи только твоего пола.</div>'
+      + (pzConfirmCreate
+        ? '<button onclick="window.pzSubmitCreate()" style="width:100%;padding:12px;border:none;border-radius:11px;background:#dc2626;color:#fff;font-weight:800;font-size:15px;cursor:pointer">🔒 ТОЧНО НАВСЕГДА? Нажми для подтверждения</button>'
+        : '<button onclick="window.pzConfirmCreateStep()" style="width:100%;padding:12px;border:none;border-radius:11px;background:#1e3a8a;color:#fff;font-weight:700;font-size:15px;cursor:pointer">Создать персонажа навсегда</button>');
+    pzShell('✨ Создание персонажа', h);
+  }
+
+  window.pzSetLook = (k, v) => { pzDraft[k] = v; pzConfirmCreate = false; pzRender(); };
+  window.pzConfirmCreateStep = () => { pzConfirmCreate = true; pzRender(); };
+  window.pzSubmitCreate = async () => {
+    try {
+      const d = await pzPost('/persona-create', {look: pzDraft});
+      pzConfirmCreate = false; pzDraft = null; pzPreview = {};
+      pzNotice = 'Персонаж создан навсегда! Первые вещи ждут тебя в лавке Морского Рынка 🎪'; pzNoticeErr = false;
+      pzTab = 'wardrobe';
+      await load();
+      pzRender();
+    } catch (e) {
+      pzNotice = e.message; pzNoticeErr = true; pzConfirmCreate = false; pzRender();
+    }
+  };
+
+  // ---------------- Гардероб + Лавка ----------------
+  window.pzSwitchTab = (t) => { pzTab = t; pzPreview = {}; pzNotice = ''; pzRender(); };
+  window.pzSetFilter = (f) => { pzFilter = f; pzRender(); };
+
+  window.pzPreviewItem = (itemId) => {
+    const sl = PZ_ITEMS[itemId].slot;
+    if (pzPreview[sl] === itemId) delete pzPreview[sl];
+    else pzPreview[sl] = itemId;
+    pzRender();
+  };
+
+  window.pzEquip = async (itemId, slot) => {
+    // повторный клик по надетой вещи снимает её; клик по купленной — надевает и сохраняет на сервере
+    const me = pzMeMarker();
+    const cur = ((me && me.persona && me.persona.wearing) || {})[slot] || '';
+    const target = itemId && cur !== itemId ? itemId : '';
+    try {
+      const d = await pzPost('/persona-equip', {slot: slot, item: target});
+      delete pzPreview[slot];
+      pzNotice = target ? 'Надето: ' + pzItemName(itemId, pzGender()) : 'Слот освобождён';
+      pzNoticeErr = false;
+      await load();
+      pzRender();
+    } catch (e) {
+      pzNotice = e.message; pzNoticeErr = true; pzRender();
+    }
+  };
+
+  function pzGender() {
+    const me = pzMeMarker();
+    const l = me && me.persona && me.persona.look;
+    return (l && l.gender) || (pzDraft && pzDraft.gender) || 'm';
+  }
+
+  window.pzBuy = async (body) => {
+    try {
+      const d = await pzPost('/persona-buy', body);
+      pzPreview = {};
+      pzNotice = 'Покупка удалась! Списано ' + d.spent + ' '
+        + (d.currency === 'wood' ? '🪵 дерева' : d.currency === 'zp' ? '☄️ ЗП' : '💎 измиров')
+        + ' — новая одежда уже на персонаже ✨';
+      pzNoticeErr = false;
+      await load();
+      pzRender();
+    } catch (e) {
+      pzNotice = e.message; pzNoticeErr = true; pzRender();
+    }
+  };
+
+  window.pzFocusShop = (itemId) => {
+    const info = PZ_ITEMS[itemId];
+    pzFilter = info ? info.slot : 'all';
+    pzTab = 'shop'; pzNotice = ''; pzRender();
+  };
+
+  function pzRenderWardrobeShop(tab) {
+    const me = pzMeMarker();
+    if (!me || !me.persona || !me.persona.look) {
+      pzRenderCreate();
+      return;
+    }
+    const look = me.persona.look, gen = look.gender;
+    const owned = me.persona.owned || [];
+    const wornSrv = me.persona.wearing || {};
+    const worn = Object.assign({}, wornSrv, pzPreview);
+    const effWorn = {};
+    Object.keys(worn).forEach(k => { if (worn[k]) effWorn[k] = worn[k]; });
+    const previewDirty = Object.keys(pzPreview).length > 0;
+
+    let tabs = '<div style="display:flex;gap:6px;margin-bottom:10px">'
+      + '<button onclick="window.pzSwitchTab(\'wardrobe\')" style="flex:1;padding:9px;border:none;border-radius:10px;font-weight:700;cursor:pointer;'
+      + (tab === 'wardrobe' ? 'background:#1e293b;color:#fff' : 'background:#e2e8f0;color:#334155') + '">👕 Гардероб</button>'
+      + '<button onclick="window.pzSwitchTab(\'shop\')" style="flex:1;padding:9px;border:none;border-radius:10px;font-weight:700;cursor:pointer;'
+      + (tab === 'shop' ? 'background:#b45309;color:#fff' : 'background:#e2e8f0;color:#334155') + '">🎪 Лавка одежды</button></div>';
+
+    let rightCol = '';
+    if (tab === 'wardrobe') {
+      rightCol += '<div style="font-size:15px;font-weight:800;color:#1e3a8a">' + escapeHtml(pzStyleTitle(wornSrv)) + '</div>'
+        + '<div style="font-size:12px;color:#475569;margin:3px 0 8px">Пол: <b>' + (gen === 'm' ? 'М' : 'Ж') + '</b> · Фигура: '
+        + PZ_BUILDS[look.build] + ' · В гардеробе: <b>' + owned.length + ' / 24</b></div>'
+        + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">'
+        + '<button onclick="window.pzOpenMyPortrait()" style="background:#0f766e;color:#fff;border:none;border-radius:9px;padding:8px 11px;font-size:12px;font-weight:700;cursor:pointer">📸 Итоговый образ</button>'
+        + '</div>';
+      if (previewDirty) {
+        rightCol += '<div style="background:#e0f2fe;border:1px solid #7dd3fc;border-radius:9px;padding:7px 9px;font-size:12px;color:#075985;margin-bottom:6px">'
+          + '👁 Идёт примерка (не сохранено). '
+          + '<a href="javascript:void(0)" onclick="window.pzResetPreview()" style="color:#1d4ed8;font-weight:700">Сбросить</a></div>';
+      }
+    } else {
+      const mine = !!(lastMarket && lastMarket.mine);
+      const ownerTxt = lastMarket && lastMarket.owner_name ? escapeHtml(lastMarket.owner_name) : 'никто';
+      rightCol += (mine
+        ? '<div style="background:#dcfce7;border:1px solid #86efac;color:#166534;border-radius:10px;padding:8px 10px;font-size:12.5px;font-weight:700;margin-bottom:8px">'
+          + '🏴‍☠️ Ты владелец Морского Рынка — лавка открыта для тебя!</div>'
+        : '<div style="background:#fee2e2;border:1px solid #fca5a5;color:#991b1b;border-radius:10px;padding:8px 10px;font-size:12px;line-height:1.45;margin-bottom:8px">'
+          + '🔒 Лавка обслуживает только владельца Морского Рынка 🏴‍☠️ (сейчас: <b>' + ownerTxt + '</b>).<br>'
+          + 'Примерять можно свободно, покупать — после захвата рынка.</div>');
+      rightCol += '<div style="font-size:12px;color:#334155;margin-bottom:6px">Мои ресурсы: 🪵 <b>' + (me.wood || 0) + '</b> · ☄️ <b>' + (me.zp || 0) + '</b> · 💎 <b>' + (me.diamonds || 0) + '</b></div>'
+        + '<div style="font-size:12px;color:#475569">Купленная вещь сразу надевается на персонажа. Носить купленное из гардероба можно в любой момент, даже без рынка.</div>';
+    }
+
+    const pills = '<div style="display:flex;gap:5px;flex-wrap:wrap;margin:12px 0 10px">'
+      + pzChip('Все', pzFilter === 'all', "window.pzSetFilter('all')")
+      + PZ_SLOTS.map(s => pzChip(s[1], pzFilter === s[0], "window.pzSetFilter('" + s[0] + "')")).join('') + '</div>';
+
+    let cards = '';
+    for (const s of PZ_SETS) {
+      const itemsToShow = PZ_SLOTS.filter(([sl]) => pzFilter === 'all' || pzFilter === sl);
+      const missIds = PZ_SLOTS.map(([sl]) => s.id + '_' + sl).filter(i => !owned.includes(i));
+      const remSum = missIds.reduce((acc, i) => acc + s.prices[PZ_ITEMS[i].slot], 0);
+      const fullNew = missIds.length === 8;
+      const setLabel = fullNew ? 'Весь сет −20%: ' + Math.round(remSum * 0.8) : 'Докупить (' + missIds.length + '): ' + remSum;
+      const fullOwned = missIds.length === 0;
+      cards += '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:13px;padding:10px;margin-bottom:10px">'
+        + '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px">'
+        + '<div style="font-weight:800;font-size:14px">' + s.icon + ' ' + s.name + '</div>'
+        + (tab === 'shop'
+          ? (fullOwned
+            ? '<span style="font-size:11px;color:#16a34a;font-weight:700">✔ Весь сет куплен</span>'
+            : '<button onclick="window.pzBuy({set:\'' + s.id + '\'})" style="background:#b45309;color:#fff;border:none;'
+              + 'border-radius:8px;padding:6px 10px;font-size:11.5px;font-weight:700;cursor:pointer">' + setLabel
+              + ' ' + s.curIcon + '</button>')
+          : '') + '</div>'
+        + '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:7px">'
+        + itemsToShow.map(([sl, shortN]) => {
+          const iid = s.id + '_' + sl;
+          const has = owned.includes(iid);
+          const isWorn = wornSrv[sl] === iid;
+          const isPrev = pzPreview[sl] === iid;
+          const border = isWorn ? '#16a34a' : (isPrev ? '#0ea5e9' : (has ? '#3b82f6' : '#e2e8f0'));
+          const bg = isWorn ? '#f0fdf4' : (isPrev ? '#f0f9ff' : '#fff');
+          const click = has
+            ? 'window.pzEquip(\'' + iid + '\',\'' + sl + '\')'
+            : 'window.pzPreviewItem(\'' + iid + '\')';
+          let foot = '';
+          if (tab === 'shop' && !has) {
+            foot = '<button onclick="event.stopPropagation();window.pzBuy({item:\'' + iid + '\'})" style="margin-top:3px;width:100%;'
+              + 'background:#b45309;color:#fff;border:none;border-radius:6px;padding:3px 2px;font-size:10px;font-weight:700;cursor:pointer">'
+              + s.prices[sl] + ' ' + s.curIcon + '</button>';
+          } else {
+            foot = '<div style="font-size:9.5px;font-weight:700;margin-top:2px;color:'
+              + (isWorn ? '#16a34a' : (isPrev ? '#0284c7' : (has ? '#2563eb' : '#94a3b8'))) + '">'
+              + (isWorn ? '✔ Надето' : (isPrev ? 'Примерка' : (has ? 'Надеть' : s.prices[sl] + ' ' + s.curIcon))) + '</div>';
+          }
+          return '<div onclick="' + click + '" title="' + escapeHtml(pzItemName(iid, gen)) + '" style="cursor:pointer;'
+            + 'border:2px solid ' + border + ';background:' + bg + ';border-radius:10px;padding:4px;text-align:center">'
+            + '<div style="height:48px">' + pzItemIcon(iid, gen) + '</div>'
+            + '<div style="font-size:9.5px;line-height:1.2;color:#334155;min-height:22px">' + escapeHtml(pzItemName(iid, gen)) + '</div>'
+            + foot + '</div>';
+        }).join('') + '</div></div>';
+    }
+
+    const html = pzNoticeHtml() + tabs
+      + '<div style="display:flex;gap:12px;flex-wrap:wrap;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:10px">'
+      + '<div style="width:175px;flex:0 0 175px;margin:0 auto">' + personaSVG(look, effWorn) + '</div>'
+      + '<div style="flex:1;min-width:200px">' + rightCol + '</div></div>'
+      + pills + cards;
+    pzShell(tab === 'shop' ? '🎪 Лавка одежды · Морской Рынок' : '👕 Мой персонаж', html, 560);
+  }
+
+  // ---------------- Итоговый образ (чистый портрет) ----------------
+  function pzRenderPortrait(name, look, wearing, backToWardrobe) {
+    const title = pzStyleTitle(wearing);
+    const svg = personaSVG(look, wearing);
+    const html = '<div style="background:linear-gradient(180deg,#fef3c7,#fde68a 55%,#e0f2fe);border-radius:14px;padding:8px 8px 12px;text-align:center">'
+      + '<div style="max-width:300px;margin:0 auto">' + svg + '</div>'
+      + '<div style="font-family:Georgia,serif;font-size:20px;font-weight:700;color:#1e293b;margin-top:6px">' + escapeHtml(name) + '</div>'
+      + '<div style="display:inline-block;margin-top:5px;padding:4px 12px;border-radius:999px;background:rgba(30,41,59,.88);color:#fde68a;font-size:13px">' + escapeHtml(title) + '</div>'
+      + '</div>'
+      + '<div style="display:flex;gap:8px;margin-top:10px;justify-content:center">'
+      + '<button onclick="window.pzDownloadPng()" style="background:#0f766e;color:#fff;border:none;border-radius:10px;padding:9px 14px;font-weight:700;font-size:13px;cursor:pointer">⬇️ Скачать PNG</button>'
+      + (backToWardrobe ? '<button onclick="window.pzSwitchTab(\'wardrobe\')" style="background:#334155;color:#fff;border:none;border-radius:10px;padding:9px 14px;font-weight:700;font-size:13px;cursor:pointer">↩️ В гардероб</button>' : '')
+      + '</div>';
+    pzViewCtx = {name: name, look: look, wearing: wearing};
+    pzShell('📸 Образ персонажа', html, 380);
+  }
+
+  window.pzOpenMyPortrait = () => {
+    const me = pzMeMarker();
+    if (me && me.persona && me.persona.look) {
+      pzTab = 'portrait';
+      pzRenderPortrait(me.name || 'Персонаж', me.persona.look, me.persona.wearing, true);
+    }
+  };
+
+  window.openPersonaView = (mkeyEnc) => {
+    if (!pzEnabled) return;
+    const b64 = String(mkeyEnc || '').replace(/-/g, '+').replace(/_/g, '/');
+    const k = decodeURIComponent(escape(atob(b64)));
+    const m = (lastMarkers || []).find(x => x.user === k);
+    if (!m || !m.persona || !m.persona.look) return;
+    pzRenderPortrait(m.name || 'Персонаж', m.persona.look, m.persona.wearing || {}, false);
+  };
+
+  window.pzDownloadPng = () => {
+    if (!pzViewCtx) return;
+    const ctx = pzViewCtx;
+    const svgStr = personaSVG(ctx.look, ctx.wearing, {width: '600', height: '900'}).replace('<svg ', '<svg width="600" height="900" ');
+    const blob = new Blob([svgStr], {type: 'image/svg+xml;charset=utf-8'});
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      const cv = document.createElement('canvas');
+      cv.width = 600; cv.height = 1020;
+      const g = cv.getContext('2d');
+      const grd = g.createLinearGradient(0, 0, 0, 1020);
+      grd.addColorStop(0, '#fef3c7'); grd.addColorStop(0.6, '#fde68a'); grd.addColorStop(1, '#e0f2fe');
+      g.fillStyle = grd; g.fillRect(0, 0, 600, 1020);
+      g.drawImage(img, 0, 0, 600, 900);
+      g.fillStyle = '#1e293b'; g.textAlign = 'center';
+      g.font = 'bold 34px Georgia, serif'; g.fillText(ctx.name, 300, 950);
+      g.font = '24px system-ui, sans-serif'; g.fillStyle = '#334155';
+      g.fillText(pzStyleTitle(ctx.wearing), 300, 992);
+      URL.revokeObjectURL(url);
+      const a = document.createElement('a');
+      a.download = 'persona_' + (ctx.name || 'geo') + '.png';
+      a.href = cv.toDataURL('image/png');
+      document.body.appendChild(a); a.click(); a.remove();
+    };
+    img.src = url;
+  };
+
+  window.pzResetPreview = () => { pzPreview = {}; pzRender(); };
+  window.pzClose = pzClose;
+
+  function pzRender() {
+    if (pzTab === 'create') pzRenderCreate();
+    else if (pzTab === 'shop') pzRenderWardrobeShop('shop');
+    else pzRenderWardrobeShop('wardrobe');
+  }
+
+  window.openPersonaCard = () => {
+    if (!pzEnabled) return;
+    pzPreview = {}; pzNotice = ''; pzFilter = 'all';
+    const me = pzMeMarker();
+    if (!me || !me.persona || !me.persona.look) pzOpenCreate();
+    else { pzTab = 'wardrobe'; pzRender(); }
+  };
+
+  window.openPersonaShopFromMarket = () => {
+    if (!pzEnabled) return;
+    pzPreview = {}; pzNotice = ''; pzFilter = 'all';
+    const me = pzMeMarker();
+    if (!me || !me.persona || !me.persona.look) {
+      pzOpenCreate();
+      pzNotice = 'Сначала создай персонажа — а потом заходи в лавку одежды 🎪'; pzNoticeErr = false;
+      pzRender();
+      return;
+    }
+    pzTab = 'shop'; pzRender();
+  };
+  // конец модуля персонажа
+
   load();
 </script>
 </body>
