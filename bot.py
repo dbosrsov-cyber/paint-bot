@@ -4292,7 +4292,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-27-0005"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-27-2255"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -12302,7 +12302,7 @@ def main() -> None:
     # Запускаем HTTP-сервер (проверка живости + холст рисовалки) в отдельном потоке
     threading.Thread(target=run_http_server, daemon=True).start()
 
-    app = Application.builder().token(BOT_TOKEN).build()
+    app = Application.builder().token(BOT_TOKEN).connect_timeout(20).read_timeout(30).write_timeout(40).pool_timeout(20).build()
     app.add_handler(CommandHandler("startsum", _pm_dm_notice(cmd_start, "startsum")))
     app.add_handler(CommandHandler("playsum", _pm_dm_notice(cmd_play, "playsum")))
     app.add_handler(CommandHandler("secret", _pm_dm_notice(cmd_secret, "secret")))
