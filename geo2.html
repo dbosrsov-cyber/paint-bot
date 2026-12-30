@@ -3791,8 +3791,7 @@
     {
       id: 'pir', name: 'Пират', icon: '🏴‍☠️', cur: 'wood', curIcon: '🪵',
       curName: 'дерево', styleTitle: 'Пиратский капитан',
-      prices: {hat: 30, face: 4, torso: 20, hands: 20, legs: 5, feet: 15, cape: 25, talisman: 12},
-      curMap: {hat: 'wood', face: 'diamonds', torso: 'zp', hands: 'wood', legs: 'diamonds', feet: 'zp', cape: 'wood', talisman: 'zp'},
+      prices: {hat: {wood:11,zp:4,diamonds:2}, face: {wood:6,zp:3,diamonds:1}, torso: {wood:12,zp:5,diamonds:3}, hands: {wood:7,zp:3,diamonds:1}, legs: {wood:9,zp:4,diamonds:2}, feet: {wood:8,zp:4,diamonds:1}, cape: {wood:10,zp:4,diamonds:2}, talisman: {wood:5,zp:3,diamonds:1}},
       items: {
         hat: ['Треуголка пирата', 'Треуголка пиратки'],
         face: ['Повязка на глаз', 'Повязка на глаз'],
@@ -3807,8 +3806,7 @@
     {
       id: 'biz', name: 'Бизнесмен', icon: '💼', cur: 'zp', curIcon: '☄️',
       curName: 'ЗП', styleTitle: 'Магнат высшего света',
-      prices: {hat: 12, face: 20, torso: 6, hands: 12, legs: 4, feet: 30, cape: 18, talisman: 25},
-      curMap: {hat: 'zp', face: 'wood', torso: 'diamonds', hands: 'zp', legs: 'diamonds', feet: 'wood', cape: 'zp', talisman: 'wood'},
+      prices: {hat: {wood:9,zp:5,diamonds:2}, face: {wood:5,zp:4,diamonds:1}, torso: {wood:10,zp:7,diamonds:3}, hands: {wood:6,zp:4,diamonds:1}, legs: {wood:8,zp:5,diamonds:2}, feet: {wood:8,zp:4,diamonds:1}, cape: {wood:9,zp:5,diamonds:2}, talisman: {wood:5,zp:4,diamonds:1}},
       items: {
         hat: ['Шляпа-трилби', 'Федора с бантом'],
         face: ['Очки в титане', 'Очки в золоте'],
@@ -3823,8 +3821,7 @@
     {
       id: 'sam', name: 'Самурай', icon: '⛩️', cur: 'diamonds', curIcon: '💎',
       curName: 'измиры', styleTitle: 'Воин пути самурая',
-      prices: {hat: 5, face: 22, torso: 16, hands: 4, legs: 25, feet: 12, cape: 25, talisman: 14},
-      curMap: {hat: 'diamonds', face: 'wood', torso: 'zp', hands: 'diamonds', legs: 'wood', feet: 'zp', cape: 'wood', talisman: 'zp'},
+      prices: {hat: {wood:8,zp:4,diamonds:2}, face: {wood:5,zp:3,diamonds:2}, torso: {wood:10,zp:5,diamonds:3}, hands: {wood:6,zp:3,diamonds:1}, legs: {wood:8,zp:4,diamonds:2}, feet: {wood:7,zp:3,diamonds:2}, cape: {wood:9,zp:4,diamonds:2}, talisman: {wood:5,zp:3,diamonds:2}},
       items: {
         hat: ['Шлем кабуто', 'Кабуто принцессы'],
         face: ['Маска менпо', 'Маска менпо'],
@@ -3845,6 +3842,9 @@
   });
   function pzCurIcon(cur) {
     return cur === 'wood' ? '🪵' : (cur === 'zp' ? '☄️' : '💎');
+  }
+  function pzPriceStr(pr) {
+    return pr.wood + '🪵 ' + pr.zp + '☄️ ' + pr.diamonds + '💎';
   }
 
   let pzEnabled = false;
@@ -4580,8 +4580,10 @@
       const fullNew = missIds.length === 8;
       const costMap = {wood: 0, zp: 0, diamonds: 0};
       missIds.forEach(i => {
-        const it = PZ_ITEMS[i];
-        costMap[it.set.curMap[it.slot]] += s.prices[it.slot];
+        const pr = s.prices[PZ_ITEMS[i].slot];
+        costMap.wood += pr.wood || 0;
+        costMap.zp += pr.zp || 0;
+        costMap.diamonds += pr.diamonds || 0;
       });
       if (fullNew) Object.keys(costMap).forEach(k => { if (costMap[k]) costMap[k] = Math.round(costMap[k] * 0.8); });
       const costTxt = ['wood', 'zp', 'diamonds'].filter(k => costMap[k] > 0)
@@ -4612,11 +4614,11 @@
           if (tab === 'shop' && !has) {
             foot = '<button onclick="event.stopPropagation();window.pzBuy({item:\'' + iid + '\'})" style="margin-top:3px;width:100%;'
               + 'background:#b45309;color:#fff;border:none;border-radius:6px;padding:3px 2px;font-size:10px;font-weight:700;cursor:pointer">'
-              + s.prices[sl] + ' ' + pzCurIcon(s.curMap[sl]) + '</button>';
+              + pzPriceStr(s.prices[sl]) + '</button>';
           } else {
             foot = '<div style="font-size:9.5px;font-weight:700;margin-top:2px;color:'
               + (isWorn ? '#16a34a' : (isPrev ? '#0284c7' : (has ? '#2563eb' : '#94a3b8'))) + '">'
-              + (isWorn ? '✔ Надето' : (isPrev ? 'Примерка' : (has ? 'Надеть' : s.prices[sl] + ' ' + pzCurIcon(s.curMap[sl])))) + '</div>';
+              + (isWorn ? '✔ Надето' : (isPrev ? 'Примерка' : (has ? 'Надеть' : pzPriceStr(s.prices[sl])))) + '</div>';
           }
           return '<div onclick="' + click + '" title="' + escapeHtml(pzItemName(iid, gen)) + '" style="cursor:pointer;'
             + 'border:2px solid ' + border + ';background:' + bg + ';border-radius:10px;padding:4px;text-align:center">'
