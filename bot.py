@@ -2396,21 +2396,51 @@ PERSONA_FILE = "geo_persona.json"
 persona_state = {}   # {GEO2_CHAT_ID: {mkey: {"look": {...}, "owned": [...], "wearing": {slot: item_id}}}}
 
 PERSONA_SLOTS = ("hat", "face", "torso", "hands", "legs", "feet", "cape", "talisman")
+# Цены перемешаны по ресурсам (дерево / ЗП / измиры) — мотивация собирать все три.
+# Сумма полного сета по каждой валюте: дерево 72–75, ЗП 42–47, измиры 9–10.
 PERSONA_SETS = {
-    "pir": {"name": "Пират", "currency": "wood", "icon": "🏴‍☠️",
-            "prices": {"hat": 30, "face": 20, "torso": 35, "hands": 20,
-                       "legs": 30, "feet": 30, "cape": 30, "talisman": 15}},
-    "biz": {"name": "Бизнесмен", "currency": "zp", "icon": "💼",
-            "prices": {"hat": 15, "face": 10, "torso": 20, "hands": 10,
-                       "legs": 15, "feet": 15, "cape": 15, "talisman": 10}},
-    "sam": {"name": "Самурай", "currency": "diamonds", "icon": "⛩️",
-            "prices": {"hat": 6, "face": 4, "torso": 7, "hands": 4,
-                       "legs": 5, "feet": 5, "cape": 6, "talisman": 3}},
+    "pir": {"name": "Пират", "icon": "🏴‍☠️",
+            "prices": {"hat": 30, "face": 4, "torso": 20, "hands": 20,
+                       "legs": 5, "feet": 15, "cape": 25, "talisman": 12},
+            "currencies": {"hat": "wood", "face": "diamonds", "torso": "zp", "hands": "wood",
+                           "legs": "diamonds", "feet": "zp", "cape": "wood", "talisman": "zp"}},
+    "biz": {"name": "Бизнесмен", "icon": "💼",
+            "prices": {"hat": 12, "face": 20, "torso": 6, "hands": 12,
+                       "legs": 4, "feet": 30, "cape": 18, "talisman": 25},
+            "currencies": {"hat": "zp", "face": "wood", "torso": "diamonds", "hands": "zp",
+                           "legs": "diamonds", "feet": "wood", "cape": "zp", "talisman": "wood"}},
+    "sam": {"name": "Самурай", "icon": "⛩️",
+            "prices": {"hat": 5, "face": 22, "torso": 16, "hands": 4,
+                       "legs": 25, "feet": 12, "cape": 25, "talisman": 14},
+            "currencies": {"hat": "diamonds", "face": "wood", "torso": "zp", "hands": "diamonds",
+                           "legs": "wood", "feet": "zp", "cape": "wood", "talisman": "zp"}},
 }
 PERSONA_ITEMS = {}
 for _ps, _pd in PERSONA_SETS.items():
     for _sl, _pr in _pd["prices"].items():
-        PERSONA_ITEMS[f"{_ps}_{_sl}"] = (_ps, _sl, _pr, _pd["currency"])
+        PERSONA_ITEMS[f"{_ps}_{_sl}"] = (_ps, _sl, _pr, _pd["currencies"][_sl])
+
+# Бонусы за ПОЛНЫЙ надетый комплект (8/8 слотов, сеты любые) — только Песочница
+PERSONA_FULL_BONUS_DMG = 2          # +2 HP к залпу по Левиафану (8 -> 10)
+PERSONA_FULL_REPAIR_FACTOR = 0.85   # ремонт 120 мин -> 102 мин (1 ч 42 мин)
+PERSONA_FULL_SNIFF_CD_SEC = 420.0   # «Понюхать» раз в 7 мин вместо 10
+
+
+def persona_full_set_bonus(chat_id: int, mkey: str) -> bool:
+    """У игрока надеты все 8 вещей (из гардероба, любые сеты). Строго для Песочницы."""
+    if chat_id != GEO2_CHAT_ID:
+        return False
+    pe = (persona_state.get(GEO2_CHAT_ID) or {}).get(mkey)
+    if not isinstance(pe, dict):
+        return False
+    w = pe.get("wearing") or {}
+    owned = set(pe.get("owned") or [])
+    for sl in PERSONA_SLOTS:
+        iid = w.get(sl)
+        info = PERSONA_ITEMS.get(iid)
+        if not info or info[1] != sl or iid not in owned:
+            return False
+    return True
 
 PERSONA_LOOK_BOUNDS = {"build": 3, "skin": 6, "face": 6, "hair": 8, "hairColor": 10}
 
@@ -4342,7 +4372,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-30-1545"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-30-1605"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -5910,7 +5940,7 @@ class AppHandler(BaseHTTPRequestHandler):
                           "cook_in": max(0, int(marker.get("food_ready_ts", 0.0) - now)),
                           "cooked_left": FOOD_DAILY_MAX - marker.get("food_cooked", 0),
                           "sniff_wait": max(0, int(w.get("sniff_ts", 0.0)
-                                                   + WALKER_SNIFF_CD_SEC - now)),
+                                                   + (PERSONA_FULL_SNIFF_CD_SEC if persona_full_set_bonus(chat_id, mkey) else WALKER_SNIFF_CD_SEC) - now)),
                           "sniff_arrow": (w.get("sniff_arrow") if now - (w.get("sniff_arrow") or {})
                                           .get("ts", 0.0) < WALKER_SNIFF_ARROW_SEC else None)}
                     for u, o in walkers.items():
@@ -7359,7 +7389,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             if walker_progress(w):
                 walker_save_to_github()
-            wait = int(max(0.0, w.get("sniff_ts", 0.0) + WALKER_SNIFF_CD_SEC - now))
+            cd = PERSONA_FULL_SNIFF_CD_SEC if persona_full_set_bonus(chat_id, mkey) else WALKER_SNIFF_CD_SEC
+            wait = int(max(0.0, w.get("sniff_ts", 0.0) + cd - now))
             if wait > 0:
                 self._json_response(200, {"ok": False, "wait": wait})
                 return
@@ -7380,7 +7411,7 @@ class AppHandler(BaseHTTPRequestHandler):
         logline(f"200 /walkersniff chat={chat_id} user={mkey!r} km={int(km)}")
         self._json_response(200, {"ok": True, "km": round(km, 1),
                                   "text": walker_sniff_text(km),
-                                  "wait": int(WALKER_SNIFF_CD_SEC)})
+                                  "wait": int(cd)})
 
     def _handle_walker_loot_post(self) -> None:
         """КЛАДОИСКАТЕЛЬ: 🎁 Подобрать — забирает ждущую находку (✨ ЗП или 💩, сюрприз)."""
@@ -8025,6 +8056,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             item_id = str(payload.get("item", ""))
             set_id = str(payload.get("set", ""))
+            to_buy_ids = []
             if item_id:
                 info = PERSONA_ITEMS.get(item_id)
                 if not info:
@@ -8033,7 +8065,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 if item_id in pe["owned"]:
                     self._json_response(409, {"error": "эта вещь уже в твоём гардеробе"})
                     return
-                cur, total, to_buy_ids = info[3], info[2], [item_id]
+                to_buy_ids = [item_id]
             elif set_id:
                 sd = PERSONA_SETS.get(set_id)
                 if not sd:
@@ -8044,36 +8076,42 @@ class AppHandler(BaseHTTPRequestHandler):
                 if not miss_ids:
                     self._json_response(409, {"error": "весь этот комплект уже у тебя в гардеробе"})
                     return
-                # скидка 20% — только когда ни одной вещи комплекта ещё нет; остатки — по обычной цене
-                raw_sum = sum(PERSONA_ITEMS[i][2] for i in miss_ids)
-                cur = sd["currency"]
-                total = int(round(raw_sum * 0.8)) if len(miss_ids) == 8 else raw_sum
                 to_buy_ids = miss_ids
             else:
                 self._json_response(400, {"error": "укажи item или set"})
                 return
-            cur_meta = {
-                "wood": ("🪵 дерева", "дерево"),
-                "zp": ("☄️ ЗП", "ЗП"),
-                "diamonds": ("💎 измиров", "измиры"),
-            }[cur]
+            # стоимость разложена по валютам; скидка 20% на каждую валюту — при покупке сета целиком (8/8)
+            full_set_disc = bool(set_id) and len(to_buy_ids) == 8
+            cost = {"wood": 0, "zp": 0, "diamonds": 0}
+            for iid in to_buy_ids:
+                _c, _pr = PERSONA_ITEMS[iid][3], PERSONA_ITEMS[iid][2]
+                cost[_c] += _pr
+            if full_set_disc:
+                for _c in cost:
+                    cost[_c] = int(round(cost[_c] * 0.8)) if cost[_c] else 0
+            cur_names = {"wood": "🪵 дерева", "zp": "☄️ ЗП", "diamonds": "💎 измиров"}
             marker = geo_state.get(chat_id, {}).get(mkey) or {}
-            if cur == "zp":
-                have = stardust_balance(chat_id, mkey)
-            else:
-                have = int(marker.get(cur, 0) or 0)
-            if have < total:
+            # сначала проверяем ВСЕ три баланса — списываем только если хватает на всё
+            lacks = []
+            for _c in ("wood", "zp", "diamonds"):
+                if cost[_c] <= 0:
+                    continue
+                have = stardust_balance(chat_id, mkey) if _c == "zp" else int(marker.get(_c, 0) or 0)
+                if have < cost[_c]:
+                    lacks.append(f"нужно {cost[_c]} {cur_names[_c]}, а у тебя {have}")
+            if lacks:
                 self._json_response(403, {"error": (
-                    f"Не хватает ресурсов: нужно {total} {cur_meta[0]}, а у тебя {have}. "
-                    f"Образ не куплен."
+                    "Не хватает ресурсов: " + "; ".join(lacks) + ". Образ не куплен."
                 )})
                 return
-            # списание ресурса
-            if cur == "zp":
-                stardust_spend(chat_id, mkey, total, name)
-            else:
-                marker[cur] = have - total
+            if cost["wood"] or cost["diamonds"]:
+                for _c in ("wood", "diamonds"):
+                    if cost[_c]:
+                        marker[_c] = int(marker.get(_c, 0) or 0) - cost[_c]
                 geo_save_to_github()
+            if cost["zp"]:
+                stardust_spend(chat_id, mkey, cost["zp"], name)
+                meteor_save_to_github()
             for iid in to_buy_ids:
                 sl = PERSONA_ITEMS[iid][1]
                 if iid not in pe["owned"]:
@@ -8081,12 +8119,12 @@ class AppHandler(BaseHTTPRequestHandler):
                 # купленная вещь сразу надевается — игрок сразу видит итог
                 pe["wearing"][sl] = iid
             persona_save_to_github()
-            if cur == "zp":
-                meteor_save_to_github()
-            logline(f"200 /persona-buy chat={chat_id} user={mkey!r} item={item_id or set_id} spent={total} {cur}")
+            spent_map = {k: v for k, v in cost.items() if v > 0}
+            logline(f"200 /persona-buy chat={chat_id} user={mkey!r} item={item_id or set_id} cost={spent_map}")
             self._json_response(200, {"ok": True, "owned": pe["owned"],
                                       "wearing": pe["wearing"],
-                                      "spent": total, "currency": cur})
+                                      "spent": sum(cost.values()), "cost": spent_map,
+                                      "currency": next(iter(spent_map))})
             return
 
     # ---------- Морской Рынок: захват локации и обмен подарков ----------
@@ -8328,7 +8366,10 @@ class AppHandler(BaseHTTPRequestHandler):
             if not sh.get("repair_ready"):
                 self._json_response(403, {"error": "кнопка «🔧 Ремонт» ещё не активна"})
                 return
-            sh["repair_until"] = time.time() + LEVIATHAN_REPAIR_SEC
+            _pbonus = persona_full_set_bonus(chat_id, sh["user"])
+            _rdur = (int(LEVIATHAN_REPAIR_SEC * PERSONA_FULL_REPAIR_FACTOR)
+                     if _pbonus else LEVIATHAN_REPAIR_SEC)
+            sh["repair_until"] = time.time() + _rdur
             sh.pop("repair_ready", None)
             # авто-домой: корабль сам идёт к своему острову на время ремонта
             isl = island_of(chat_id, sh["user"], "")
@@ -8345,7 +8386,7 @@ class AppHandler(BaseHTTPRequestHandler):
             ships_save_to_github()
         logline(f"200 /shiprepair chat={chat_id} user={user!r}")
         self._json_response(200, {"ok": True, "repairing": True,
-                                  "left_min": LEVIATHAN_REPAIR_SEC // 60})
+                                  "left_min": _rdur // 60, "bonus": _pbonus})
 
     def _ship_board(self):
         """Абордаж: создать/подключиться к дуэли КНБ с ближайшим кораблём (≤500 км)."""
@@ -12099,10 +12140,13 @@ def _lev_attack_core(chat_id: int, user_key: str, blocks: set, target: str) -> s
     hit_ship = lev_strike not in blocks
     lines = ["🐙 <b>Раскрытие!</b>"]
     if hit_boss:
-        lev["hp"] -= LEVIATHAN_HIT_BOSS
-        lev["dmg"][user_key] = lev["dmg"].get(user_key, 0) + LEVIATHAN_HIT_BOSS
+        _pbonus = persona_full_set_bonus(chat_id, user_key)
+        _hdmg = LEVIATHAN_HIT_BOSS + (PERSONA_FULL_BONUS_DMG if _pbonus else 0)
+        lev["hp"] -= _hdmg
+        lev["dmg"][user_key] = lev["dmg"].get(user_key, 0) + _hdmg
+        _btxt = " (⚡ бонус полного образа +2)" if _pbonus else ""
         lines.append(f"⚔️ Ты целился в {tnames[target]} — Левиафан прикрыл "
-                     f"{tnames[lev_block]}: <b>−{LEVIATHAN_HIT_BOSS} HP</b> чудовищу!")
+                     f"{tnames[lev_block]}: <b>−{_hdmg} HP</b> чудовищу{_btxt}!")
     else:
         lines.append(f"⚔️ Ты целился в {tnames[target]}, но Левиафан именно её и прикрыл — мимо.")
     if hit_ship:
