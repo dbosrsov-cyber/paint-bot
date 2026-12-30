@@ -741,6 +741,28 @@ def apply_sandbox_grants() -> None:
     meteor_save_to_github()
 
 
+def apply_test23_resources_20261230() -> None:
+    """Разовая выдача Тест2 и Тест3 в Песочнице: +100 каждого ресурса
+    (+100 дерева, +100 какашек, +100 измиров на метку и +100 ЗП на баланс).
+    Защита от повтора — тег в meteor_credits, сохраняется сразу на сервере."""
+    tag = "sandbox_test23_100each_2026-12-30"
+    if meteor_credits.get(tag):
+        return
+    chat_id = -1004400745434
+    for ukey in ("test2", "test3"):
+        marker = geo_state.get(chat_id, {}).get(ukey)
+        if marker is not None:
+            marker["wood"] = (marker.get("wood") or 0) + 100
+            marker["poops"] = (marker.get("poops") or 0) + 100
+            marker["diamonds"] = (marker.get("diamonds") or 0) + 100
+        skey = f"{chat_id}|{ukey}"
+        stardust_state[skey] = stardust_state.get(skey, 0) + 100
+        logline(f"test23 grant: {skey} +100 wood/poops/diamonds/zp")
+    meteor_credits[tag] = True
+    geo_save_to_github()
+    meteor_save_to_github()
+
+
 def apply_sandbox_island_levels() -> None:
     """Разовая выдача: всем островам Песочницы — 10 уровень (xp=27, уровень=1+xp//3)."""
     tag = "sandbox_islands_lvl10_xp_2026-11-04"
@@ -4292,7 +4314,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-30-1235"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-30-1445"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -12262,6 +12284,7 @@ def main() -> None:
     apply_tid_bindings()
     apply_remove_tid_dup_markers()
     apply_sandbox_grants()
+    apply_test23_resources_20261230()
     apply_sandbox_island_levels()
     apply_ship_teleport_sumai()
     apply_ship_teleport_sumai_random_ocean()
