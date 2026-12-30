@@ -4342,7 +4342,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-30-1505"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-30-1545"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -5919,7 +5919,7 @@ class AppHandler(BaseHTTPRequestHandler):
                         if walker_progress(o):
                             need_wsave = True
                         others.append({"lat": o["lat"], "lon": o["lon"],
-                                       "name": o.get("name", "?")})
+                                       "name": o.get("name", "?"), "user": u})
                 # geo_lock отпущен — порядок локов walker → klad → geo не нарушаем:
                 # klad_ensure сам берёт klad_lock (и geo_lock внутри)
                 if spawned:
@@ -5970,9 +5970,18 @@ class AppHandler(BaseHTTPRequestHandler):
                     elapsed = time.time() - entry["created_ts"]
                     klad_hints = [{"off": int(o), "text": t}
                                   for o, t in entry["hints"] if o <= elapsed]
-            self._json_response(200, {"me": me, "others": others, "stations": stations,
-                                      "klad_hints": klad_hints, "klad_dig": klad_dig,
-                                      "loot": loot_info})
+            _w_payload = {"me": me, "others": others, "stations": stations,
+                          "klad_hints": klad_hints, "klad_dig": klad_dig,
+                          "loot": loot_info}
+            if chat_id == GEO2_CHAT_ID:
+                _w_payload["persona_enabled"] = True
+                me["user"] = mkey
+                _pc = persona_state.get(GEO2_CHAT_ID) or {}
+                for _tgt, _uk in [(me, mkey)] + [(o, o.get("user")) for o in others]:
+                    _pe = _pc.get(_uk)
+                    if isinstance(_pe, dict) and _pe.get("look"):
+                        _tgt["persona"] = {"look": _pe["look"], "wearing": _pe.get("wearing", {})}
+            self._json_response(200, _w_payload)
         elif url.path == "/geodata":
             chat_id = int(params.get("chat", ["0"])[0])
             viewer = params.get("user", [""])[0]
@@ -6433,6 +6442,7 @@ class AppHandler(BaseHTTPRequestHandler):
                         "owner": isl["owner"],
                         "owner_name": " и ".join(onames) or isl.get("owner_name", "?"),
                         "owners": owners,
+                        "owner_list": [{"user": ow, "name": nm} for ow, nm in zip(owners, onames)],
                         "name": isl["name"], "lat": isl["lat"], "lon": isl["lon"],
                         "level": island_level(isl), "xp": isl.get("xp", 0),
                         "visits": isl.get("visits", 0),
@@ -6540,6 +6550,7 @@ class AppHandler(BaseHTTPRequestHandler):
                                 chat_id, self.headers.get("X-TG-Init-Data", ""))}
             if chat_id == GEO2_CHAT_ID:
                 _geo_payload["persona_enabled"] = True
+                _geo_payload["personas"] = {str(k): {"look": v["look"], "wearing": v.get("wearing", {})} for k, v in (persona_state.get(GEO2_CHAT_ID) or {}).items() if isinstance(v, dict) and v.get("look")}
             self._respond(
                 200,
                 json.dumps(_geo_payload, ensure_ascii=False).encode("utf-8"),
