@@ -1520,6 +1520,21 @@
     if (isl.guest && isl.guest.user === myKey() && isl.guest.leg === 'staying') {
       html += '<div style="text-align:center;margin:6px 0 10px;"><button onclick="leaveIsland()">✈️ Улететь (домой)</button></div>';
     }
+    if (pzEnabled && !quietMode) {
+      const olist = isl.owner_list || (isl.owners || [isl.owner]).map(u => ({user: u, name: u}));
+      let owHtml = '';
+      olist.forEach(ow => {
+        const nm = escapeHtml(ow.name || ow.user);
+        if (ow.user === myKey()) {
+          owHtml += '<div style="margin:3px 0;"><button class="mini-btn" onclick="window.openPersonaCard()">👕 Мой персонаж</button></div>';
+        } else if (pzPubPersona(ow.user)) {
+          owHtml += '<div style="margin:3px 0;"><button class="mini-btn" onclick="window.pzOpenFor(\'' + pzEnc(ow.user) + '\',\'' + pzEnc(ow.name || ow.user) + '\')">👤 Образ: ' + nm + '</button></div>';
+        } else if (isl.mine) {
+          owHtml += '<div style="margin:3px 0;font-size:12px;color:#94a3b8;">👤 ' + nm + ': без образа</div>';
+        }
+      });
+      if (owHtml) html += '<div style="border-top:1px solid rgba(140,160,180,.22);padding-top:6px;margin-top:6px;text-align:center;">' + owHtml + '</div>';
+    }
     html += '<div style="text-align:center;"><button onclick="openIslandCard(&quot;' + isl.owner + '&quot;)">🖼 Открытка острова</button></div>';
     mk.bindPopup(html);
     islandMarkers[isl.owner] = mk;
@@ -1563,6 +1578,17 @@
     islandCard = document.createElement('div');
     islandCard.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;'
       + 'justify-content:center;z-index:100000;padding:18px;background:rgba(10,20,35,.6);';
+    let ownerLineHtml = ' • владелец ' + escapeHtml(isl.owner_name);
+    if (pzEnabled) {
+      const olist = isl.owner_list || [{user: isl.owner, name: isl.owner_name}];
+      const parts = olist.map(ow => {
+        const nm = escapeHtml(ow.name || ow.user);
+        if (ow.user === myKey()) return '<span style="text-decoration:underline;cursor:pointer;" onclick="window.openPersonaCard()">' + nm + '</span>';
+        if (pzPubPersona(ow.user)) return '<span style="text-decoration:underline;cursor:pointer;" onclick="window.pzOpenFor(\'' + pzEnc(ow.user) + '\',\'' + pzEnc(ow.name || ow.user) + '\')">' + nm + '</span>';
+        return nm;
+      });
+      ownerLineHtml = (olist.length > 1 ? ' • владельцы: ' : ' • владелец ') + parts.join(' и ');
+    }
     islandCard.innerHTML = '<div style="position:relative;width:100%;max-width:520px;height:340px;'
       + 'border-radius:14px;overflow:hidden;'
       + 'background:linear-gradient(180deg,#ff9a56 0%,#ffcf8f 32%,#7ec8e3 33%,#2f6fb2 100%);'
@@ -1582,7 +1608,7 @@
       + '<div style="position:absolute;bottom:8px;left:0;right:0;text-align:center;color:#fff;'
       + 'font-size:13px;text-shadow:0 1px 3px rgba(0,0,0,.7)">уровень ' + isl.level
       + ' • опыт ' + isl.xp + ' • гостей побывало: ' + isl.visits
-      + ' • владелец ' + escapeHtml(isl.owner_name) + '</div>'
+      + ownerLineHtml + '</div>'
       + '<button onclick="this.parentNode.parentNode.remove()" '
       + 'style="position:absolute;top:10px;right:12px;background:rgba(255,255,255,.85);'
       + 'border:none;border-radius:50%;width:30px;height:30px;font-size:15px;cursor:pointer">✕</button>'
@@ -1628,6 +1654,13 @@
         if (!s.lev_broken && s.boarding) {
           html += ' <button onclick="shipBoard()" style="background:#c0392b;">⚔️ Абордаж!</button>';
         }
+      }
+    }
+    if (pzEnabled && !quietMode && !s.sunk && s.user) {
+      if (s.mine || s.user === myKey()) {
+        html += '<div style="text-align:center;margin-top:5px;"><button class="mini-btn" onclick="window.openPersonaCard()">👕 Мой персонаж</button></div>';
+      } else if (pzPubPersona(s.user)) {
+        html += '<div style="text-align:center;margin-top:5px;"><button class="mini-btn" onclick="window.pzOpenFor(\'' + pzEnc(s.user) + '\',\'' + pzEnc(s.name || s.user) + '\')">👤 Образ капитана</button></div>';
       }
     }
     mk.bindPopup(html);
@@ -2896,6 +2929,13 @@
       haversineKm({lat, lon}, {lat: s.lat, lon: s.lon}) <= 1.2);
     return atStation ? [lat, lon + 0.006] : [lat, lon];
   }
+  function walkerOtherPopupHtml(o) {
+    let h = '🚶 ' + escapeHtml(o.name || 'Кладоискатель');
+    if (pzEnabled && o.user && o.persona && o.persona.look) {
+      h += '<div style="margin-top:6px;text-align:center;"><button class="mini-btn" onclick="window.pzOpenFor(\'' + pzEnc(o.user) + '\',\'' + pzEnc(o.name || o.user) + '\')">👤 Образ</button></div>';
+    }
+    return h;
+  }
   async function walkerPoll() {
     let r, d = {};
     try {
@@ -2912,6 +2952,8 @@
       return false;
     }
     walkerMe = d.me;
+    if (d.persona_enabled === true) pzEnabled = true;
+    if (d.me && d.me.user && d.me.persona) pzPublicPersonas[d.me.user] = d.me.persona;
     walkerKladHints = d.klad_hints || [];
     walkerStationsData = d.stations || [];
     walkerDigSite = d.klad_dig || null;   // сервер шлёт точку, только когда мы в 30 км
@@ -2945,11 +2987,15 @@
     const seen = {};
     (d.others || []).forEach(o => {
       seen[o.name] = true;
+      if (o.user && o.persona && o.persona.look) pzPublicPersonas[o.user] = o.persona;
       if (!walkerOthers[o.name]) {
         const mk = L.marker(walkerDispLatLng(o.lat, o.lon), {icon: walkerIcon('🚶')}).addTo(map);
-        mk.bindPopup('🚶 ' + (o.name || 'Кладоискатель'));
+        mk.bindPopup(walkerOtherPopupHtml(o));
         walkerOthers[o.name] = mk;
-      } else walkerOthers[o.name].setLatLng(walkerDispLatLng(o.lat, o.lon));
+      } else {
+        walkerOthers[o.name].setLatLng(walkerDispLatLng(o.lat, o.lon));
+        walkerOthers[o.name].setPopupContent(walkerOtherPopupHtml(o));
+      }
     });
     Object.keys(walkerOthers).forEach(k => {
       if (!seen[k]) { map.removeLayer(walkerOthers[k]); delete walkerOthers[k]; }
@@ -3012,7 +3058,8 @@
       + ' onclick="window.walkerDoSniff()" title="Понюхать воздух — раз в 10 минут">👃 '
       + (sniffWait > 0 ? walkerFmtLeft(Math.ceil(sniffWait)) : 'Понюхать') + '</button>'
       + '</div>'
-      + walkerLootBtnHtml());
+      + walkerLootBtnHtml()
+      + (pzEnabled ? '<div style="margin-top:7px;text-align:center;"><button style="padding:6px 12px;border-radius:10px;font-size:13px;cursor:pointer;" onclick="window.openPersonaCard()">👕 Мой персонаж</button></div>' : ''));
   }
   // 🎁 Подобрать: ниже пищевых кнопок, по центру. Дальше 1200 км от клада кнопки нет совсем;
   // в радиусе, но бросок не сработал — серая; сработал — горит с обратным отсчётом 5 минут
@@ -3541,6 +3588,7 @@
     const data = await r.json();
     serverMe = data.me || null;
     pzEnabled = (data.persona_enabled === true);
+    if (data.personas) Object.assign(pzPublicPersonas, data.personas);
     Object.values(markers).forEach(m => map.removeLayer(m));
     Object.keys(markers).forEach(k => delete markers[k]);
     Object.values(letterMarkers).forEach(m => map.removeLayer(m));
@@ -3797,6 +3845,33 @@
   });
 
   let pzEnabled = false;
+  let pzPublicPersonas = {};   // mkey -> {look, wearing} (публичный кеш без owned)
+  function pzEnc(v) {
+    return btoa(unescape(encodeURIComponent(String(v)))).replace(/\+/g,'-').replace(/\//g,'_');
+  }
+  function pzDec(v) {
+    const b64 = String(v || '').replace(/-/g, '+').replace(/_/g, '/');
+    return decodeURIComponent(escape(atob(b64)));
+  }
+  function pzPubPersona(u) {
+    const p = pzPublicPersonas[u];
+    if (p && p.look) return p;
+    const m = (lastMarkers || []).find(x => x.user === u);
+    if (m && m.persona && m.persona.look) return m.persona;
+    return null;
+  }
+  window.pzOpenFor = (mkeyEnc, nameEnc) => {
+    if (!pzEnabled) return;
+    let k, nm = '';
+    try { k = pzDec(mkeyEnc); } catch (e) { return; }
+    if (nameEnc) { try { nm = pzDec(nameEnc); } catch (e) {} }
+    if (k === myKey()) { window.openPersonaCard(); return; }
+    const pp = pzPubPersona(k);
+    if (pp && pp.look) {
+      const m = (lastMarkers || []).find(x => x.user === k);
+      pzRenderPortrait(nm || (m && m.name) || k, pp.look, pp.wearing || {}, false);
+    } else status('👤 У этого игрока пока нет образа персонажа');
+  };
   let pzModal = null;
   let pzTab = 'wardrobe';       // 'create' | 'wardrobe' | 'shop' | 'portrait'
   let pzDraft = null;
