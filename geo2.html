@@ -1670,7 +1670,7 @@
     const r = await fetch('/shiprepair', {method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({chat: chat, user: myKey(), name: userName()})});
     const d = await r.json().catch(() => ({}));
-    if (r.ok) { status('🔧 Ремонт начался — 2 часа, и Галеон снова в строю!'); load(); }
+    if (r.ok) { status(d.bonus ? '🔧 Ремонт с бонусом образа начался — 1 ч 42 мин вместо 2 ч! Галеон уже плывёт домой' : '🔧 Ремонт начался — 2 часа, и Галеон снова в строю!'); load(); }
     else status('⚠️ ' + (d.error || 'не вышло'));
   };
   window.shipNavStart = () => {
@@ -3794,7 +3794,8 @@
     {
       id: 'pir', name: 'Пират', icon: '🏴‍☠️', cur: 'wood', curIcon: '🪵',
       curName: 'дерево', styleTitle: 'Пиратский капитан',
-      prices: {hat: 30, face: 20, torso: 35, hands: 20, legs: 30, feet: 30, cape: 30, talisman: 15},
+      prices: {hat: 30, face: 4, torso: 20, hands: 20, legs: 5, feet: 15, cape: 25, talisman: 12},
+      curMap: {hat: 'wood', face: 'diamonds', torso: 'zp', hands: 'wood', legs: 'diamonds', feet: 'zp', cape: 'wood', talisman: 'zp'},
       items: {
         hat: ['Треуголка пирата', 'Треуголка пиратки'],
         face: ['Повязка на глаз', 'Повязка на глаз'],
@@ -3809,7 +3810,8 @@
     {
       id: 'biz', name: 'Бизнесмен', icon: '💼', cur: 'zp', curIcon: '☄️',
       curName: 'ЗП', styleTitle: 'Магнат высшего света',
-      prices: {hat: 15, face: 10, torso: 20, hands: 10, legs: 15, feet: 15, cape: 15, talisman: 10},
+      prices: {hat: 12, face: 20, torso: 6, hands: 12, legs: 4, feet: 30, cape: 18, talisman: 25},
+      curMap: {hat: 'zp', face: 'wood', torso: 'diamonds', hands: 'zp', legs: 'diamonds', feet: 'wood', cape: 'zp', talisman: 'wood'},
       items: {
         hat: ['Шляпа-трилби', 'Федора с бантом'],
         face: ['Очки в титане', 'Очки в золоте'],
@@ -3824,7 +3826,8 @@
     {
       id: 'sam', name: 'Самурай', icon: '⛩️', cur: 'diamonds', curIcon: '💎',
       curName: 'измиры', styleTitle: 'Воин пути самурая',
-      prices: {hat: 6, face: 4, torso: 7, hands: 4, legs: 5, feet: 5, cape: 6, talisman: 3},
+      prices: {hat: 5, face: 22, torso: 16, hands: 4, legs: 25, feet: 12, cape: 25, talisman: 14},
+      curMap: {hat: 'diamonds', face: 'wood', torso: 'zp', hands: 'diamonds', legs: 'wood', feet: 'zp', cape: 'wood', talisman: 'zp'},
       items: {
         hat: ['Шлем кабуто', 'Кабуто принцессы'],
         face: ['Маска менпо', 'Маска менпо'],
@@ -3843,6 +3846,9 @@
     PZ_SET_MAP[s.id] = s;
     PZ_SLOTS.forEach(([sl]) => { PZ_ITEMS[s.id + '_' + sl] = {set: s, slot: sl}; });
   });
+  function pzCurIcon(cur) {
+    return cur === 'wood' ? '🪵' : (cur === 'zp' ? '☄️' : '💎');
+  }
 
   let pzEnabled = false;
   let pzPublicPersonas = {};   // mkey -> {look, wearing} (публичный кеш без owned)
@@ -4466,8 +4472,9 @@
     try {
       const d = await pzPost('/persona-buy', body);
       pzPreview = {};
-      pzNotice = 'Покупка удалась! Списано ' + d.spent + ' '
-        + (d.currency === 'wood' ? '🪵 дерева' : d.currency === 'zp' ? '☄️ ЗП' : '💎 измиров')
+      const _cm = d.cost || {};
+      const _cparts = ['wood', 'zp', 'diamonds'].filter(k => _cm[k] > 0).map(k => _cm[k] + ' ' + pzCurIcon(k));
+      pzNotice = 'Покупка удалась! Списано: ' + (_cparts.join(' · ') || (d.spent + ' ' + pzCurIcon(d.currency)))
         + ' — новая одежда уже на персонаже ✨';
       pzNoticeErr = false;
       await load();
@@ -4529,6 +4536,15 @@
         + '<div style="font-size:12px;color:#475569">Купленная вещь сразу надевается на персонажа. Носить купленное из гардероба можно в любой момент, даже без рынка.</div>';
     }
 
+    const fullDressed = PZ_SLOTS.every(([sl]) => !!wornSrv[sl] && owned.includes(wornSrv[sl]));
+    const bonusBox = fullDressed
+      ? '<div style="background:#ecfdf5;border:1px solid #6ee7b7;border-radius:10px;padding:8px 10px;font-size:12px;color:#065f46;margin-bottom:8px;line-height:1.5">'
+        + '✨ <b>Бонус полного образа активен</b> (надеты все 8 вещей):<br>'
+        + '🐙 Урон Левиафану <b>+2 HP</b> за попадание (10 вместо 8) · 🔧 Ремонт Галеона <b>1 ч 42 мин</b> вместо 2 ч · 🚶 «Понюхать» раз в <b>7 мин</b> вместо 10</div>'
+      : '<div style="background:#f8fafc;border:1px dashed #cbd5e1;border-radius:10px;padding:7px 9px;font-size:11.5px;color:#475569;margin-bottom:8px;line-height:1.45">'
+        + '🎁 <b>Бонус полного образа</b> — надеть все 8 частей сразу (сеты можно миксовать): +2 урона Левиафану, ремонт −18 минут, «Понюхать» раз в 7 минут. Сейчас надето: <b>'
+        + PZ_SLOTS.filter(([sl]) => !!wornSrv[sl] && owned.includes(wornSrv[sl])).length + '/8</b>.</div>';
+    rightCol = bonusBox + rightCol;
     const pills = '<div style="display:flex;gap:5px;flex-wrap:wrap;margin:12px 0 10px">'
       + pzChip('Все', pzFilter === 'all', "window.pzSetFilter('all')")
       + PZ_SLOTS.map(s => pzChip(s[1], pzFilter === s[0], "window.pzSetFilter('" + s[0] + "')")).join('') + '</div>';
@@ -4537,9 +4553,16 @@
     for (const s of PZ_SETS) {
       const itemsToShow = PZ_SLOTS.filter(([sl]) => pzFilter === 'all' || pzFilter === sl);
       const missIds = PZ_SLOTS.map(([sl]) => s.id + '_' + sl).filter(i => !owned.includes(i));
-      const remSum = missIds.reduce((acc, i) => acc + s.prices[PZ_ITEMS[i].slot], 0);
       const fullNew = missIds.length === 8;
-      const setLabel = fullNew ? 'Весь сет −20%: ' + Math.round(remSum * 0.8) : 'Докупить (' + missIds.length + '): ' + remSum;
+      const costMap = {wood: 0, zp: 0, diamonds: 0};
+      missIds.forEach(i => {
+        const it = PZ_ITEMS[i];
+        costMap[it.set.curMap[it.slot]] += s.prices[it.slot];
+      });
+      if (fullNew) Object.keys(costMap).forEach(k => { if (costMap[k]) costMap[k] = Math.round(costMap[k] * 0.8); });
+      const costTxt = ['wood', 'zp', 'diamonds'].filter(k => costMap[k] > 0)
+        .map(k => costMap[k] + pzCurIcon(k)).join(' ');
+      const setLabel = (fullNew ? 'Весь сет −20%: ' : 'Докупить (' + missIds.length + '): ') + costTxt;
       const fullOwned = missIds.length === 0;
       cards += '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:13px;padding:10px;margin-bottom:10px">'
         + '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px">'
@@ -4548,8 +4571,7 @@
           ? (fullOwned
             ? '<span style="font-size:11px;color:#16a34a;font-weight:700">✔ Весь сет куплен</span>'
             : '<button onclick="window.pzBuy({set:\'' + s.id + '\'})" style="background:#b45309;color:#fff;border:none;'
-              + 'border-radius:8px;padding:6px 10px;font-size:11.5px;font-weight:700;cursor:pointer">' + setLabel
-              + ' ' + s.curIcon + '</button>')
+              + 'border-radius:8px;padding:6px 10px;font-size:11.5px;font-weight:700;cursor:pointer">' + setLabel + '</button>')
           : '') + '</div>'
         + '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:7px">'
         + itemsToShow.map(([sl, shortN]) => {
@@ -4566,11 +4588,11 @@
           if (tab === 'shop' && !has) {
             foot = '<button onclick="event.stopPropagation();window.pzBuy({item:\'' + iid + '\'})" style="margin-top:3px;width:100%;'
               + 'background:#b45309;color:#fff;border:none;border-radius:6px;padding:3px 2px;font-size:10px;font-weight:700;cursor:pointer">'
-              + s.prices[sl] + ' ' + s.curIcon + '</button>';
+              + s.prices[sl] + ' ' + pzCurIcon(s.curMap[sl]) + '</button>';
           } else {
             foot = '<div style="font-size:9.5px;font-weight:700;margin-top:2px;color:'
               + (isWorn ? '#16a34a' : (isPrev ? '#0284c7' : (has ? '#2563eb' : '#94a3b8'))) + '">'
-              + (isWorn ? '✔ Надето' : (isPrev ? 'Примерка' : (has ? 'Надеть' : s.prices[sl] + ' ' + s.curIcon))) + '</div>';
+              + (isWorn ? '✔ Надето' : (isPrev ? 'Примерка' : (has ? 'Надеть' : s.prices[sl] + ' ' + pzCurIcon(s.curMap[sl])))) + '</div>';
           }
           return '<div onclick="' + click + '" title="' + escapeHtml(pzItemName(iid, gen)) + '" style="cursor:pointer;'
             + 'border:2px solid ' + border + ';background:' + bg + ';border-radius:10px;padding:4px;text-align:center">'
