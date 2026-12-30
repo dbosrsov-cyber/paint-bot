@@ -869,9 +869,10 @@
     if (pzEnabled && !quietMode) {
       if (m.user === myKey()) {
         html += '<br><button class="mini-btn" onclick="window.openPersonaCard()">👕 Мой персонаж</button>';
-      } else if (m.persona && m.persona.look) {
+      } else if (m.user) {
         const _u = btoa(unescape(encodeURIComponent(String(m.user)))).replace(/\+/g,'-').replace(/\//g,'_');
-        html += '<br><button class="mini-btn" onclick="window.openPersonaView(\'' + _u + '\')">👤 Посмотреть образ</button>';
+        const _n = btoa(unescape(encodeURIComponent(String(m.name || m.user)))).replace(/\+/g,'-').replace(/\//g,'_');
+        html += '<br><button class="mini-btn" onclick="window.pzOpenFor(\'' + _u + '\',\'' + _n + '\')">👤 Персонаж</button>';
       }
     }
     mk.bindPopup(html);
@@ -1527,10 +1528,8 @@
         const nm = escapeHtml(ow.name || ow.user);
         if (ow.user === myKey()) {
           owHtml += '<div style="margin:3px 0;"><button class="mini-btn" onclick="window.openPersonaCard()">👕 Мой персонаж</button></div>';
-        } else if (pzPubPersona(ow.user)) {
-          owHtml += '<div style="margin:3px 0;"><button class="mini-btn" onclick="window.pzOpenFor(\'' + pzEnc(ow.user) + '\',\'' + pzEnc(ow.name || ow.user) + '\')">👤 Образ: ' + nm + '</button></div>';
-        } else if (isl.mine) {
-          owHtml += '<div style="margin:3px 0;font-size:12px;color:#94a3b8;">👤 ' + nm + ': без образа</div>';
+        } else {
+          owHtml += '<div style="margin:3px 0;"><button class="mini-btn" onclick="window.pzOpenFor(\'' + pzEnc(ow.user) + '\',\'' + pzEnc(ow.name || ow.user) + '\')">👤 ' + nm + '</button></div>';
         }
       });
       if (owHtml) html += '<div style="border-top:1px solid rgba(140,160,180,.22);padding-top:6px;margin-top:6px;text-align:center;">' + owHtml + '</div>';
@@ -1583,9 +1582,7 @@
       const olist = isl.owner_list || [{user: isl.owner, name: isl.owner_name}];
       const parts = olist.map(ow => {
         const nm = escapeHtml(ow.name || ow.user);
-        if (ow.user === myKey()) return '<span style="text-decoration:underline;cursor:pointer;" onclick="window.openPersonaCard()">' + nm + '</span>';
-        if (pzPubPersona(ow.user)) return '<span style="text-decoration:underline;cursor:pointer;" onclick="window.pzOpenFor(\'' + pzEnc(ow.user) + '\',\'' + pzEnc(ow.name || ow.user) + '\')">' + nm + '</span>';
-        return nm;
+        return '<span style="text-decoration:underline;cursor:pointer;" onclick="window.pzOpenFor(\'' + pzEnc(ow.user) + '\',\'' + pzEnc(ow.name || ow.user) + '\')">' + nm + '</span>';
       });
       ownerLineHtml = (olist.length > 1 ? ' • владельцы: ' : ' • владелец ') + parts.join(' и ');
     }
@@ -1659,8 +1656,8 @@
     if (pzEnabled && !quietMode && !s.sunk && s.user) {
       if (s.mine || s.user === myKey()) {
         html += '<div style="text-align:center;margin-top:5px;"><button class="mini-btn" onclick="window.openPersonaCard()">👕 Мой персонаж</button></div>';
-      } else if (pzPubPersona(s.user)) {
-        html += '<div style="text-align:center;margin-top:5px;"><button class="mini-btn" onclick="window.pzOpenFor(\'' + pzEnc(s.user) + '\',\'' + pzEnc(s.name || s.user) + '\')">👤 Образ капитана</button></div>';
+      } else {
+        html += '<div style="text-align:center;margin-top:5px;"><button class="mini-btn" onclick="window.pzOpenFor(\'' + pzEnc(s.user) + '\',\'' + pzEnc(s.name || s.user) + '\')">👤 Персонаж капитана</button></div>';
       }
     }
     mk.bindPopup(html);
@@ -2931,8 +2928,8 @@
   }
   function walkerOtherPopupHtml(o) {
     let h = '🚶 ' + escapeHtml(o.name || 'Кладоискатель');
-    if (pzEnabled && o.user && o.persona && o.persona.look) {
-      h += '<div style="margin-top:6px;text-align:center;"><button class="mini-btn" onclick="window.pzOpenFor(\'' + pzEnc(o.user) + '\',\'' + pzEnc(o.name || o.user) + '\')">👤 Образ</button></div>';
+    if (pzEnabled && o.user) {
+      h += '<div style="margin-top:6px;text-align:center;"><button class="mini-btn" onclick="window.pzOpenFor(\'' + pzEnc(o.user) + '\',\'' + pzEnc(o.name || o.user) + '\')">👤 Персонаж</button></div>';
     }
     return h;
   }
@@ -3866,6 +3863,35 @@
     if (m && m.persona && m.persona.look) return m.persona;
     return null;
   }
+  function pzRenderCharCard(name, look, wearing) {
+    if (look) {
+      const title = pzStyleTitle(wearing || {});
+      const svg = personaSVG(look, wearing || {});
+      const html = '<div style="background:linear-gradient(180deg,#fef3c7,#fde68a 55%,#e0f2fe);border-radius:14px;padding:8px 8px 12px;text-align:center">'
+        + '<div style="max-width:300px;margin:0 auto">' + svg + '</div>'
+        + '<div style="font-family:Georgia,serif;font-size:20px;font-weight:700;color:#1e293b;margin-top:6px">' + escapeHtml(name) + '</div>'
+        + '<div style="display:inline-block;margin-top:5px;padding:4px 12px;border-radius:999px;background:rgba(30,41,59,.88);color:#fde68a;font-size:13px">' + escapeHtml(title) + '</div>'
+        + '</div>'
+        + '<div style="display:flex;gap:8px;margin-top:10px;justify-content:center">'
+        + '<button onclick="window.pzDownloadPng()" style="background:#0f766e;color:#fff;border:none;border-radius:10px;padding:9px 14px;font-weight:700;font-size:13px;cursor:pointer">⬇️ Скачать PNG</button>'
+        + '</div>';
+      pzViewCtx = {name: name, look: look, wearing: wearing || {}};
+      pzShell('👤 Карточка персонажа', html, 380);
+      return;
+    }
+    pzViewCtx = null;
+    const emptySvg = '<svg viewBox="0 0 220 210" style="width:190px;height:180px;display:block;margin:6px auto 0;">'
+      + '<circle cx="110" cy="62" r="34" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2.5" stroke-dasharray="7 6"/>'
+      + '<path d="M48 188 C48 132 76 112 110 112 C144 112 172 132 172 188 Z" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2.5" stroke-dasharray="7 6"/>'
+      + '</svg>';
+    const html = '<div style="background:linear-gradient(180deg,#f8fafc,#eef2f7);border:1px dashed #cbd5e1;border-radius:14px;min-height:300px;padding:16px 12px 20px;text-align:center;display:flex;flex-direction:column;justify-content:center">'
+      + emptySvg
+      + '<div style="font-size:20px;font-weight:800;color:#334155;margin-top:12px">Персонаж не создан</div>'
+      + '<div style="font-size:13px;color:#64748b;margin-top:6px">У игрока <b>' + escapeHtml(name) + '</b> пока нет образа</div>'
+      + '</div>';
+    pzShell('👤 Карточка персонажа', html, 380);
+  }
+
   window.pzOpenFor = (mkeyEnc, nameEnc) => {
     if (!pzEnabled) return;
     let k, nm = '';
@@ -3873,10 +3899,8 @@
     if (nameEnc) { try { nm = pzDec(nameEnc); } catch (e) {} }
     if (k === myKey()) { window.openPersonaCard(); return; }
     const pp = pzPubPersona(k);
-    if (pp && pp.look) {
-      const m = (lastMarkers || []).find(x => x.user === k);
-      pzRenderPortrait(nm || (m && m.name) || k, pp.look, pp.wearing || {}, false);
-    } else status('👤 У этого игрока пока нет образа персонажа');
+    const m = (lastMarkers || []).find(x => x.user === k);
+    pzRenderCharCard(nm || (m && m.name) || k, (pp && pp.look) ? pp.look : null, (pp && pp.wearing) || {});
   };
   let pzModal = null;
   let pzTab = 'wardrobe';       // 'create' | 'wardrobe' | 'shop' | 'portrait'
@@ -4639,9 +4663,7 @@
     if (!pzEnabled) return;
     const b64 = String(mkeyEnc || '').replace(/-/g, '+').replace(/_/g, '/');
     const k = decodeURIComponent(escape(atob(b64)));
-    const m = (lastMarkers || []).find(x => x.user === k);
-    if (!m || !m.persona || !m.persona.look) return;
-    pzRenderPortrait(m.name || 'Персонаж', m.persona.look, m.persona.wearing || {}, false);
+    window.pzOpenFor(mkeyEnc);
   };
 
   window.pzDownloadPng = () => {
