@@ -8,6 +8,10 @@ on:
       text:
         required: true
         type: string
+      pin:
+        required: false
+        default: false
+        type: boolean
 jobs:
   announce:
     runs-on: ubuntu-latest
@@ -18,13 +22,25 @@ jobs:
           import json, os, urllib.request
           tok = os.environ["BOT_TOKEN"]
           text = os.environ["ANN_TEXT"]
-          chat_id = os.environ["ANN_CHAT"]
-          payload = {"chat_id": int(chat_id), "text": text, "parse_mode": "HTML"}
-          req = urllib.request.Request("https://api.telegram.org/bot%s/sendMessage" % tok,
-              data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"}, method="POST")
-          print(urllib.request.urlopen(req, timeout=30).read().decode()[:300])
+          chat_id = int(os.environ["ANN_CHAT"])
+          do_pin = os.environ.get("ANN_PIN", "false").lower() == "true"
+          def call_api(method, payload):
+              req = urllib.request.Request("https://api.telegram.org/bot%s/" % tok + method,
+                  data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"}, method="POST")
+              return json.load(urllib.request.urlopen(req, timeout=30))
+          res = call_api("sendMessage", {"chat_id": chat_id, "text": text, "parse_mode": "HTML"})
+          if not res.get("ok"):
+              raise SystemExit("sendMessage failed: %s" % res)
+          mid = res["result"]["message_id"]
+          print("SENT message_id=%s" % mid, flush=True)
+          if do_pin:
+              pres = call_api("pinChatMessage", {"chat_id": chat_id, "message_id": mid, "disable_notification": True})
+              print("PIN result ok=%s" % pres.get("ok"), flush=True)
+              if not pres.get("ok"):
+                  raise SystemExit("pin failed: %s" % pres)
           PYEOF
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           ANN_TEXT: ${{ inputs.text }}
           ANN_CHAT: ${{ inputs.chat_id }}
+          ANN_PIN: ${{ inputs.pin }}
