@@ -2391,7 +2391,8 @@ def market_load_from_github() -> None:
         print(f"[paint_bot] market: загружено {len(loaded)} рынков", flush=True)
 
 
-# ---------- Карточка персонажа и одежда (СТРОГО только Песочница GEO2_CHAT_ID) ----------
+# ---------- Карточка персонажа и одежда (Песочница GEO2_CHAT_ID и «Другое измерение») ----------
+PERSONA_CHATS = (GEO2_CHAT_ID, -1002304715333)  # Песочница и «Другое измерение»
 PERSONA_FILE = "geo_persona.json"
 persona_state = {}   # {GEO2_CHAT_ID: {mkey: {"look": {...}, "owned": [...], "wearing": {slot: item_id}}}}
 
@@ -2468,10 +2469,10 @@ PERSONA_FULL_SNIFF_CD_SEC = 420.0   # «Понюхать» раз в 7 мин в
 
 
 def persona_full_set_bonus(chat_id: int, mkey: str) -> bool:
-    """У игрока надеты все 8 вещей (из гардероба, любые сеты). Строго для Песочницы."""
-    if chat_id != GEO2_CHAT_ID:
+    """У игрока надеты все 8 вещей (из гардероба, любые сеты). Для чатов PERSONA_CHATS."""
+    if chat_id not in PERSONA_CHATS:
         return False
-    pe = (persona_state.get(GEO2_CHAT_ID) or {}).get(mkey)
+    pe = (persona_state.get(chat_id) or {}).get(mkey)
     if not isinstance(pe, dict):
         return False
     w = pe.get("wearing") or {}
@@ -2509,11 +2510,13 @@ def persona_save_to_github() -> None:
 def persona_load_from_github() -> None:
     loaded = _load_json_from_github(PERSONA_FILE, "persona")
     if loaded:
-        # грузим только Песочницу: другие чаты сюда никогда не попадают
-        ent = loaded.get(str(GEO2_CHAT_ID)) or loaded.get(GEO2_CHAT_ID)
-        if isinstance(ent, dict):
-            persona_state[GEO2_CHAT_ID] = ent
-        print(f"[paint_bot] persona: загружено {len(persona_state.get(GEO2_CHAT_ID, {}))} персонажей (Песочница)", flush=True)
+        # грузим только чаты PERSONA_CHATS (Песочница и «Другое измерение»), прочие чаты отбрасываем
+        for _cid in PERSONA_CHATS:
+            ent = loaded.get(str(_cid)) or loaded.get(_cid)
+            if isinstance(ent, dict):
+                persona_state[_cid] = ent
+        _cnt = {cid: len(persona_state.get(cid, {})) for cid in PERSONA_CHATS}
+        print(f"[paint_bot] persona: загружено персонажей по чатам {_cnt}", flush=True)
 
 
 DUELS_FILE = "ship_duels.json"
@@ -6045,10 +6048,10 @@ class AppHandler(BaseHTTPRequestHandler):
             _w_payload = {"me": me, "others": others, "stations": stations,
                           "klad_hints": klad_hints, "klad_dig": klad_dig,
                           "loot": loot_info}
-            if chat_id == GEO2_CHAT_ID:
+            if chat_id in PERSONA_CHATS:
                 _w_payload["persona_enabled"] = True
                 me["user"] = mkey
-                _pc = persona_state.get(GEO2_CHAT_ID) or {}
+                _pc = persona_state.get(chat_id) or {}
                 for _tgt, _uk in [(me, mkey)] + [(o, o.get("user")) for o in others]:
                     _pe = _pc.get(_uk)
                     if isinstance(_pe, dict):
@@ -6070,9 +6073,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 letters_out = []
                 changed = False
                 now = time.time()
-                if chat_id == GEO2_CHAT_ID:
+                if chat_id in PERSONA_CHATS:
                     _ny_dirty = False
-                    for _pev in (persona_state.get(GEO2_CHAT_ID) or {}).values():
+                    for _pev in (persona_state.get(chat_id) or {}).values():
                         if _persona_ny_cleanup(_pev, now):
                             _ny_dirty = True
                     if _ny_dirty:
@@ -6559,8 +6562,8 @@ class AppHandler(BaseHTTPRequestHandler):
                     m["zp"] = stardust_balance(chat_id, m["user"])
                     # Карточка персонажа: поля добавляются ТОЛЬКО в Песочнице.
                     # Владельцу виден его гардероб, остальным — только look и надетое.
-                    if chat_id == GEO2_CHAT_ID:
-                        _pe = (persona_state.get(GEO2_CHAT_ID) or {}).get(m["user"])
+                    if chat_id in PERSONA_CHATS:
+                        _pe = (persona_state.get(chat_id) or {}).get(m["user"])
                         if _pe and _pe.get("look"):
                             _ppub = {"look": _pe["look"], "wearing": _pe.get("wearing", {})}
                             if m["user"] == me_key:
@@ -6631,9 +6634,9 @@ class AppHandler(BaseHTTPRequestHandler):
                             "me": me_key,
                             "viewer_admin": tg_chat_member_allowed(
                                 chat_id, self.headers.get("X-TG-Init-Data", ""))}
-            if chat_id == GEO2_CHAT_ID:
+            if chat_id in PERSONA_CHATS:
                 _geo_payload["persona_enabled"] = True
-                _geo_payload["personas"] = {str(k): {"look": v["look"], "wearing": v.get("wearing", {})} for k, v in (persona_state.get(GEO2_CHAT_ID) or {}).items() if isinstance(v, dict) and v.get("look")}
+                _geo_payload["personas"] = {str(k): {"look": v["look"], "wearing": v.get("wearing", {})} for k, v in (persona_state.get(chat_id) or {}).items() if isinstance(v, dict) and v.get("look")}
             self._respond(
                 200,
                 json.dumps(_geo_payload, ensure_ascii=False).encode("utf-8"),
@@ -8033,7 +8036,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
     def _handle_persona_post(self, url):
         """Создание персонажа (один раз навсегда), надевание и покупка одежды.
-        Доступно СТРОГО для GEO2_CHAT_ID — любые другие chat_id получают 404 до работы с данными.
+        Доступно для чатов PERSONA_CHATS (Песочница и «Другое измерение») — прочие chat_id получают 404.
         Покупать в лавке может только текущий владелец Морского Рынка."""
         try:
             length = int(self.headers.get("Content-Length", 0))
@@ -8044,7 +8047,7 @@ class AppHandler(BaseHTTPRequestHandler):
         except Exception:
             self._json_response(400, {"error": "bad request"})
             return
-        if chat_id != GEO2_CHAT_ID:
+        if chat_id not in PERSONA_CHATS:
             self._json_response(404, {"error": "not found"})
             return
         with geo_lock:
@@ -8052,7 +8055,7 @@ class AppHandler(BaseHTTPRequestHandler):
             if mkey is None:
                 self._json_response(404, {"error": "сначала поставь метку на карте"})
                 return
-            bucket = persona_state.setdefault(GEO2_CHAT_ID, {})
+            bucket = persona_state.setdefault(chat_id, {})
             pe = bucket.get(mkey)
 
             if url.path == "/persona-create":
