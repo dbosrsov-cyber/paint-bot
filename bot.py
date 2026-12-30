@@ -763,6 +763,34 @@ def apply_test23_resources_20261230() -> None:
     meteor_save_to_github()
 
 
+def apply_test23_geo_fix_20261230(attempt: int = 0) -> None:
+    """Повторная запись +100 дерева/какашек/измиров на метки test2 и test3 в geo.json
+    (первая запись 14:48 была заблокирована локом старого инстанса, ЗП уже пришла).
+    Флаг _g100_20261230 хранится прямо в метке — атомарно с балансами в geo.json."""
+    chat_id = -1004400745434
+    changed = False
+    for ukey in ("test2", "test3"):
+        m = geo_state.get(chat_id, {}).get(ukey)
+        if m is not None and not m.get("_g100_20261230"):
+            m["wood"] = (m.get("wood") or 0) + 100
+            m["poops"] = (m.get("poops") or 0) + 100
+            m["diamonds"] = (m.get("diamonds") or 0) + 100
+            m["_g100_20261230"] = True
+            changed = True
+    if not changed and all((geo_state.get(chat_id, {}).get(u) or {}).get("_g100_20261230")
+                           for u in ("test2", "test3")):
+        # флаги уже в памяти — просто добиваем запись geo.json
+        pass
+    ok = _save_json_to_github(GEO_FILE, geo_state, geo_lock, "geo")
+    if ok:
+        logline("test23 geo fix saved: wood/poops/diamonds +100 on test2,test3")
+    elif attempt < 8:
+        logline(f"test23 geo fix save deferred (attempt {attempt + 1}), retry in 30s")
+        t = threading.Timer(30.0, apply_test23_geo_fix_20261230, args=(attempt + 1,))
+        t.daemon = True
+        t.start()
+
+
 def apply_sandbox_island_levels() -> None:
     """Разовая выдача: всем островам Песочницы — 10 уровень (xp=27, уровень=1+xp//3)."""
     tag = "sandbox_islands_lvl10_xp_2026-11-04"
@@ -4314,7 +4342,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-30-1445"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-30-1505"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -12285,6 +12313,7 @@ def main() -> None:
     apply_remove_tid_dup_markers()
     apply_sandbox_grants()
     apply_test23_resources_20261230()
+    apply_test23_geo_fix_20261230()
     apply_sandbox_island_levels()
     apply_ship_teleport_sumai()
     apply_ship_teleport_sumai_random_ocean()
