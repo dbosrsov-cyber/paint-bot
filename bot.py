@@ -2435,6 +2435,31 @@ PERSONA_ITEMS = {}
 for _ps, _pd in PERSONA_SETS.items():
     for _sl, _pr in _pd["prices"].items():
         PERSONA_ITEMS[f"{_ps}_{_sl}"] = (_ps, _sl, dict(_pr))
+for _sl in PERSONA_SLOTS:
+    PERSONA_ITEMS[f"ny_{_sl}"] = ("ny", _sl, {"wood": 0, "zp": 0, "diamonds": 0})
+PERSONA_NY_TTL_SEC = 3 * 24 * 3600   # новогодний костюм живёт 3 дня с момента получения
+
+
+def _persona_ny_cleanup(pe: dict, now: float | None = None) -> bool:
+    """По истечении 3 дней убирает вещи ny_* из owned и wearing. True — если изменил pe."""
+    if not isinstance(pe, dict):
+        return False
+    owned = pe.get("owned") or []
+    w = pe.get("wearing") or {}
+    has_ny = (any(str(i).startswith("ny_") for i in owned)
+              or any(str(v).startswith("ny_") for v in w.values()))
+    if not has_ny:
+        return False
+    now = time.time() if now is None else now
+    until = float(pe.get("ny_until") or 0)
+    if until and now < until:
+        return False
+    pe["owned"] = [i for i in owned if not str(i).startswith("ny_")]
+    for _sl in list(w.keys()):
+        if str(w[_sl]).startswith("ny_"):
+            w.pop(_sl, None)
+    pe.pop("ny_until", None)
+    return True
 
 # Бонусы за ПОЛНЫЙ надетый комплект (8/8 слотов, сеты любые) — только Песочница
 PERSONA_FULL_BONUS_DMG = 2          # +2 HP к залпу по Левиафану (8 -> 10)
@@ -4389,7 +4414,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-30-1625"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-30-1635"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -6026,8 +6051,11 @@ class AppHandler(BaseHTTPRequestHandler):
                 _pc = persona_state.get(GEO2_CHAT_ID) or {}
                 for _tgt, _uk in [(me, mkey)] + [(o, o.get("user")) for o in others]:
                     _pe = _pc.get(_uk)
-                    if isinstance(_pe, dict) and _pe.get("look"):
-                        _tgt["persona"] = {"look": _pe["look"], "wearing": _pe.get("wearing", {})}
+                    if isinstance(_pe, dict):
+                        if _persona_ny_cleanup(_pe):
+                            persona_save_to_github()
+                        if _pe.get("look"):
+                            _tgt["persona"] = {"look": _pe["look"], "wearing": _pe.get("wearing", {})}
             self._json_response(200, _w_payload)
         elif url.path == "/geodata":
             chat_id = int(params.get("chat", ["0"])[0])
@@ -6042,6 +6070,13 @@ class AppHandler(BaseHTTPRequestHandler):
                 letters_out = []
                 changed = False
                 now = time.time()
+                if chat_id == GEO2_CHAT_ID:
+                    _ny_dirty = False
+                    for _pev in (persona_state.get(GEO2_CHAT_ID) or {}).values():
+                        if _persona_ny_cleanup(_pev, now):
+                            _ny_dirty = True
+                    if _ny_dirty:
+                        persona_save_to_github()
                 for lid, letter in list(letters_state.items()):
                     if letter["chat"] != chat_id:
                         continue
@@ -6530,6 +6565,7 @@ class AppHandler(BaseHTTPRequestHandler):
                             _ppub = {"look": _pe["look"], "wearing": _pe.get("wearing", {})}
                             if m["user"] == me_key:
                                 _ppub["owned"] = _pe.get("owned", [])
+                                _ppub["ny_until"] = _pe.get("ny_until", 0)
                             m["persona"] = _ppub
                 # ---------- Морской Рынок: владелец, отсчёт владения, мешок зрителя ----------
                 mk_entry = market_state.get(str(chat_id))
@@ -8040,6 +8076,20 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             pe.setdefault("owned", [])
             pe.setdefault("wearing", {})
+            if _persona_ny_cleanup(pe):
+                persona_save_to_github()
+
+            if url.path == "/persona-equip" and payload.get("set_ny"):
+                _ny_all = [f"ny_{_sl}" for _sl in PERSONA_SLOTS]
+                if not all(i in pe["owned"] for i in _ny_all):
+                    self._json_response(403, {"error": "новогоднего костюма нет в гардеробе (или 3 дня уже истекли)"})
+                    return
+                for _sl in PERSONA_SLOTS:
+                    pe["wearing"][_sl] = f"ny_{_sl}"
+                persona_save_to_github()
+                self._json_response(200, {"ok": True, "owned": pe["owned"],
+                                          "wearing": pe["wearing"]})
+                return
 
             if url.path == "/persona-equip":
                 slot = str(payload.get("slot", ""))
@@ -8061,6 +8111,24 @@ class AppHandler(BaseHTTPRequestHandler):
                 persona_save_to_github()
                 self._json_response(200, {"ok": True, "owned": pe["owned"],
                                           "wearing": pe["wearing"]})
+                return
+
+            # Бесплатный новогодний костюм: доступен любому персонажу Песочницы (даже без рынка)
+            if url.path == "/persona-buy" and payload.get("gift") == "ny":
+                _now = time.time()
+                if any(str(i).startswith("ny_") for i in pe["owned"]):
+                    self._json_response(409, {"error": "Новогодний костюм уже у тебя — пока срок не вышел, повторно взять его нельзя 🎄"})
+                    return
+                for _sl in PERSONA_SLOTS:
+                    _iid = f"ny_{_sl}"
+                    if _iid not in pe["owned"]:
+                        pe["owned"].append(_iid)
+                    pe["wearing"][_sl] = _iid
+                pe["ny_until"] = int(_now + PERSONA_NY_TTL_SEC)
+                persona_save_to_github()
+                logline(f"200 /persona-buy GIFT NY chat={chat_id} user={mkey!r} until={pe['ny_until']}")
+                self._json_response(200, {"ok": True, "gift": "ny", "owned": pe["owned"],
+                                          "wearing": pe["wearing"], "ny_until": pe["ny_until"], "cost": {}})
                 return
 
             # /persona-buy — лавка Морского Рынка: только владелец рынка
