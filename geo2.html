@@ -3834,12 +3834,27 @@
       }
     }
   ];
+  const PZ_NY_SET = {
+    id: 'ny', name: 'Новогодний костюм', icon: '🎄',
+    styleTitle: 'Новогодний костюм',
+    items: {
+      hat: ['Шапка Деда Мороза', 'Кокошник Снегурочки'],
+      face: ['Борода и усы ДМ', 'Меховые наушники'],
+      torso: ['Шуба Деда Мороза', 'Шубка Снегурочки'],
+      hands: ['Варежки праздничные', 'Варежки ледяные'],
+      legs: ['Кюлоты морозные', 'Юбка-снежинка'],
+      feet: ['Валенки с узором', 'Сапожки снежные'],
+      cape: ['Мантия морозная', 'Мантия снежная'],
+      talisman: ['Шар золотой', 'Шар снежный']
+    }
+  };
   const PZ_SET_MAP = {};
   const PZ_ITEMS = {};
   PZ_SETS.forEach(s => {
     PZ_SET_MAP[s.id] = s;
     PZ_SLOTS.forEach(([sl]) => { PZ_ITEMS[s.id + '_' + sl] = {set: s, slot: sl}; });
   });
+  PZ_SLOTS.forEach(([sl]) => { PZ_ITEMS['ny_' + sl] = {set: PZ_NY_SET, slot: sl}; });
   function pzCurIcon(cur) {
     return cur === 'wood' ? '🪵' : (cur === 'zp' ? '☄️' : '💎');
   }
@@ -3945,8 +3960,85 @@
     return s;
   }
 
+  function pzNyItem(itemId, slot, gm) {
+    gm = gm || pzGeom({gender: 'm', build: 1});
+    const c1 = gm.isF ? '#38bdf8' : '#dc2626';
+    const c2 = gm.isF ? '#0284c7' : '#b91c1c';
+    const fur = '#f8fafc';
+    const {sw, ww, hw, wxL, wxR, lx, rx} = gm;
+    if (slot === 'cape') {
+      const x1 = 150 - sw - 2, x2 = 150 + sw + 2;
+      return `<path d="M ${x1} 124 Q 150 104 ${x2} 124 L ${x2 + 26} 352 Q 150 372 ${x1 - 26} 352 Z" fill="${c2}"${PZ_O}/>
+        <path d="M ${x1 - 20} 350 Q 150 370 ${x2 + 20} 350" fill="none" stroke="${fur}" stroke-width="12" stroke-linecap="round"/>
+        <circle cx="${x1 - 14}" cy="352" r="7" fill="${fur}"${PZ_O}/><circle cx="${x2 + 14}" cy="352" r="7" fill="${fur}"${PZ_O}/>`;
+    }
+    if (slot === 'legs') {
+      if (gm.isF) {
+        return `<path d="M ${lx} 300 L ${lx} 396 M ${rx} 300 L ${rx} 396" stroke="#e0f2fe" stroke-width="${gm.lw}" stroke-linecap="butt"/>
+          <path d="M ${150 - ww - 3} 234 L ${150 + ww + 3} 234 L ${150 + hw + 17} 308 Q 150 322 ${150 - hw - 17} 308 Z" fill="${c1}"${PZ_O}/>
+          <path d="M ${150 - hw - 12} 307 Q 150 320 ${150 + hw + 12} 307" fill="none" stroke="${fur}" stroke-width="10" stroke-linecap="round"/>
+          <circle cx="150" cy="274" r="4" fill="${fur}" opacity=".9"/><circle cx="128" cy="288" r="3" fill="${fur}" opacity=".9"/><circle cx="172" cy="288" r="3" fill="${fur}" opacity=".9"/>`;
+      }
+      return `<path d="M ${lx} 242 L ${lx} 378 M ${rx} 242 L ${rx} 378" stroke="${c1}" stroke-width="${gm.lw + 5}" stroke-linecap="butt"/>
+        <path d="M ${lx - 10} 376 L ${lx + 10} 376 M ${rx - 10} 376 L ${rx + 10} 376" stroke="${fur}" stroke-width="10" stroke-linecap="round"/>`;
+    }
+    if (slot === 'torso') {
+      const body = `M ${150 - sw - 2} 123 L ${150 + sw + 2} 123 L ${150 + ww + 5} 238 L ${150 + hw + 6} 252 Q 150 258 ${150 - hw - 6} 252 L ${150 - ww - 5} 238 Z`;
+      return `<path d="M ${150 - sw + 2} 130 L ${wxL} 232 M ${150 + sw - 2} 130 L ${wxR} 232" stroke="${c1}" stroke-width="22" fill="none" stroke-linecap="round"/>
+        <circle cx="${wxL}" cy="230" r="10.5" fill="${fur}"${PZ_O}/><circle cx="${wxR}" cy="230" r="10.5" fill="${fur}"${PZ_O}/>
+        <path d="${body}" fill="${c1}"${PZ_O}/>
+        <path d="M 150 124 L 150 248" stroke="${fur}" stroke-width="11"/>
+        <path d="M ${150 - sw - 2} 126 L ${150 + sw + 2} 126" stroke="${fur}" stroke-width="13" stroke-linecap="round"/>
+        <path d="M ${150 - hw - 4} 247 L ${150 + hw + 4} 247" stroke="${fur}" stroke-width="11" stroke-linecap="round"/>
+        <rect x="${150 - ww - 5}" y="188" width="${2 * ww + 10}" height="13" fill="#3f2818" rx="2"/>
+        <rect x="143" y="190" width="14" height="9" fill="#fbbf24" stroke="#92400e" stroke-width="1.5"/>`
+        + (gm.isF ? `<circle cx="132" cy="222" r="3" fill="${fur}"/><circle cx="168" cy="222" r="3" fill="${fur}"/>` : '');
+    }
+    if (slot === 'hands') {
+      const mit = (x) => `<rect x="${x - 10}" y="231" width="20" height="27" rx="8" fill="${c1}"${PZ_O}/>
+        <circle cx="${x - 10}" cy="246" r="5" fill="${c1}"${PZ_O}/>
+        <rect x="${x - 11}" y="224" width="22" height="9" rx="4" fill="${fur}"${PZ_O}/>`;
+      return mit(wxL) + mit(wxR);
+    }
+    if (slot === 'feet') {
+      const one = (x) => `<rect x="${x - 12}" y="376" width="24" height="28" rx="5" fill="#f1f5f9"${PZ_O}/>
+        <path d="M ${x - 13} 398 L ${x + 13} 398" stroke="${c1}" stroke-width="4"/>
+        <rect x="${x - 13}" y="397" width="26" height="25" rx="8" fill="#e2e8f0"${PZ_O}/>
+        <rect x="${x - 12}" y="370" width="24" height="9" rx="4" fill="${c1}"${PZ_O}/>`;
+      return one(lx) + one(rx);
+    }
+    if (slot === 'face') {
+      if (gm.isF) {
+        return `<path d="M 118 66 Q 150 32 182 66" fill="none" stroke="#38bdf8" stroke-width="4"/>
+          <circle cx="117" cy="70" r="11" fill="${fur}"${PZ_O}/><circle cx="183" cy="70" r="11" fill="${fur}"${PZ_O}/>
+          <circle cx="117" cy="70" r="5" fill="#bae6fd"/><circle cx="183" cy="70" r="5" fill="#bae6fd"/>`;
+      }
+      return `<ellipse cx="140" cy="86" rx="11" ry="5" fill="${fur}" stroke="#cbd5e1" stroke-width="1.2"/>
+        <ellipse cx="160" cy="86" rx="11" ry="5" fill="${fur}" stroke="#cbd5e1" stroke-width="1.2"/>
+        <path d="M 125 86 Q 150 97 175 86 Q 178 112 150 125 Q 122 112 125 86 Z" fill="${fur}" stroke="#cbd5e1" stroke-width="1.6"/>`;
+    }
+    if (slot === 'hat') {
+      if (gm.isF) {
+        return `<path d="M 110 42 Q 104 2 150 -4 Q 196 2 190 42 Q 150 22 110 42 Z" fill="#7dd3fc"${PZ_O}/>
+          <path d="M 118 36 Q 114 8 150 2 Q 186 8 182 36" fill="none" stroke="${fur}" stroke-width="4"/>
+          <circle cx="150" cy="10" r="4" fill="${fur}"/><circle cx="134" cy="16" r="3" fill="${fur}"/><circle cx="166" cy="16" r="3" fill="${fur}"/>
+          <rect x="107" y="36" width="86" height="10" rx="5" fill="${fur}"${PZ_O}/>`;
+      }
+      return `<path d="M 114 40 Q 122 4 168 10 Q 196 16 186 36 Q 170 26 114 40 Z" fill="${c1}"${PZ_O}/>
+        <circle cx="187" cy="32" r="10" fill="${fur}"${PZ_O}/>
+        <rect x="107" y="36" width="86" height="14" rx="7" fill="${fur}"${PZ_O}/>`;
+    }
+    // talisman — новогодний шар на шнурке
+    return `<path d="M 136 125 Q 150 150 164 125" fill="none" stroke="#b91c1c" stroke-width="2.4"/>
+      <rect x="146" y="147" width="8" height="4" fill="#b45309"/>
+      <circle cx="150" cy="160" r="11" fill="#fbbf24" stroke="#92400e" stroke-width="1.8"/>
+      <circle cx="146" cy="156" r="3" fill="#fef08a"/>
+      <path d="M 150 155 L 150 165 M 145 160 L 155 160" stroke="#b45309" stroke-width="1.3"/>`;
+  }
+
   function pzCapeItem(itemId, gm) {
     if (!itemId) return '';
+    if (itemId.startsWith('ny_')) return pzNyItem(itemId, 'cape', gm);
     const set = itemId.split('_')[0];
     const x1 = 150 - gm.sw - 2, x2 = 150 + gm.sw + 2;
     if (set === 'pir') {
@@ -3967,6 +4059,7 @@
 
   function pzLegsItem(itemId, gm) {
     if (!itemId) return '';
+    if (itemId.startsWith('ny_')) return pzNyItem(itemId, 'legs', gm);
     const set = itemId.split('_')[0];
     const {ww, hw, lx, rx, lo} = gm;
     if (itemId === 'pir_legs') {
@@ -4011,6 +4104,7 @@
 
   function pzTorsoItem(itemId, gm) {
     if (!itemId) return '';
+    if (itemId.startsWith('ny_')) return pzNyItem(itemId, 'torso', gm);
     const set = itemId.split('_')[0];
     const {sw, ww, hw, wxL, wxR} = gm;
     const armL = `M ${150 - sw + 2} 130 L ${wxL} 216`, armR = `M ${150 + sw - 2} 130 L ${wxR} 216`;
@@ -4078,6 +4172,7 @@
 
   function pzHandsItem(itemId, gm) {
     if (!itemId) return '';
+    if (itemId.startsWith('ny_')) return pzNyItem(itemId, 'hands', gm);
     const {wxL, wxR} = gm;
     if (itemId === 'pir_hands') {
       return `<rect x="${wxL - 9}" y="216" width="18" height="24" rx="5" fill="#6b3e26"${PZ_O}/>
@@ -4100,8 +4195,9 @@
       <path d="M ${wxR - 9} 214 L ${wxR + 9} 214 M ${wxR - 9} 224 L ${wxR + 9} 224 M ${wxR - 9} 234 L ${wxR + 9} 234" stroke="#dc2626" stroke-width="2.5"/>`;
   }
 
-  function pzFaceItem(itemId) {
+  function pzFaceItem(itemId, gm) {
     if (!itemId) return '';
+    if (itemId.startsWith('ny_')) return pzNyItem(itemId, 'face', gm);
     if (itemId === 'pir_face') {
       return `<path d="M 123 51 L 177 61" stroke="#1c1917" stroke-width="2.6"/>
         <circle cx="139" cy="67" r="7.8" fill="#1c1917" stroke="#0c0a09" stroke-width="1.5"/>
@@ -4122,6 +4218,7 @@
 
   function pzHatItem(itemId, gm) {
     if (!itemId) return '';
+    if (itemId.startsWith('ny_')) return pzNyItem(itemId, 'hat', gm);
     if (itemId === 'pir_hat') {
       let s = `<path d="M 98 43 Q 118 14 150 22 Q 182 14 202 43 Q 150 55 98 43 Z" fill="#3f2818"${PZ_O}/>
         <path d="M 102 42 Q 120 19 150 26 Q 180 19 198 42" fill="none" stroke="#eab308" stroke-width="2.2"/>
@@ -4145,8 +4242,9 @@
       <circle cx="150" cy="32" r="4" fill="#f59e0b" stroke="#78350f" stroke-width="1.4"/>`;
   }
 
-  function pzTalismanItem(itemId) {
+  function pzTalismanItem(itemId, gm) {
     if (!itemId) return '';
+    if (itemId.startsWith('ny_')) return pzNyItem(itemId, 'talisman', gm);
     if (itemId === 'pir_talisman') {
       return `<path d="M 136 125 Q 150 152 164 125" fill="none" stroke="#4a2c18" stroke-width="2.2"/>
         <circle cx="150" cy="155" r="9.5" fill="#eab308" stroke="#78350f" stroke-width="2"/>
@@ -4231,13 +4329,14 @@
 
   function pzSlotLayer(itemId, slot, gm) {
     if (!itemId) return '';
+    if (itemId.startsWith('ny_')) return pzNyItem(itemId, slot, gm);
     if (slot === 'cape') return pzCapeItem(itemId, gm);
     if (slot === 'legs') return pzLegsItem(itemId, gm);
     if (slot === 'torso') return pzTorsoItem(itemId, gm);
     if (slot === 'hands') return pzHandsItem(itemId, gm);
-    if (slot === 'face') return pzFaceItem(itemId);
+    if (slot === 'face') return pzFaceItem(itemId, gm);
     if (slot === 'hat') return pzHatItem(itemId, gm);
-    if (slot === 'talisman') return pzTalismanItem(itemId);
+    if (slot === 'talisman') return pzTalismanItem(itemId, gm);
     if (slot === 'feet') {
       const {lx, rx} = gm;
       const one = (x) => {
@@ -4296,9 +4395,9 @@
     s += pzSlotLayer(wearing.feet, 'feet', gm);
     s += pzFaceBase(look || {gender: 'm', face: 0}, gm);
     s += pzHairFront(look || {hair: 0}, gm);
-    s += pzFaceItem(wearing.face);
+    s += pzFaceItem(wearing.face, gm);
     s += pzHatItem(wearing.hat, gm);
-    s += pzTalismanItem(wearing.talisman);
+    s += pzTalismanItem(wearing.talisman, gm);
     const vb = opts.viewBox || '0 0 300 450';
     const w = opts.width || '100%';
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" width="${w}" style="display:block">${s}</svg>`;
@@ -4331,6 +4430,7 @@
     wearing = wearing || {};
     const w = PZ_SLOTS.map(s => wearing[s[0]] || '').filter(Boolean);
     if (!w.length) return 'Начальный образ';
+    if (PZ_SLOTS.every(([sl]) => wearing[sl] === 'ny_' + sl)) return 'Новогодний костюм 🎄';
     for (const s of PZ_SETS) {
       if (PZ_SLOTS.every(([sl]) => wearing[sl] === s.id + '_' + sl)) return s.styleTitle + ' ' + s.icon;
     }
@@ -4514,6 +4614,67 @@
     pzTab = 'shop'; pzNotice = ''; pzRender();
   };
 
+  function pzNyFmtLeft(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+    return d > 0 ? (d + ' д ' + h + ' ч') : (h > 0 ? (h + ' ч ' + m + ' мин') : (m + ' мин'));
+  }
+
+  function pzNyCardHtml(me) {
+    const owned = (me.persona && me.persona.owned) || [];
+    const nyOwned = owned.filter(i => String(i).startsWith('ny_')).length;
+    const active = nyOwned >= 8;
+    const until = (me.persona && me.persona.ny_until) || 0;
+    const leftSec = until - Date.now() / 1000;
+    const nw = {};
+    PZ_SLOTS.forEach(([sl]) => { nw[sl] = 'ny_' + sl; });
+    const prev = personaSVG(me.persona.look, nw, {});
+    const itemsTxt = PZ_SLOTS.map(([sl]) => pzItemName('ny_' + sl, me.persona.look.gender)).join(' · ');
+    let right = '<div style="font-size:12px;color:#475569;margin-top:4px">' + escapeHtml(itemsTxt) + '</div>'
+      + '<div style="font-size:12px;margin-top:7px;color:#166534;font-weight:700">💰 Стоимость: 0 — бесплатно! ⏳ Срок жизни: 3 дня с момента получения, потом костюм исчезает из гардероба.</div>';
+    if (active) {
+      right += '<div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:#f0fdf4;border:1px solid #86efac;font-size:12.5px;color:#166534">'
+        + '✔ <b>Костюм у тебя!</b> Исчезнет через <b>' + pzNyFmtLeft(leftSec) + '</b></div>'
+        + '<div style="margin-top:7px;display:flex;gap:7px;flex-wrap:wrap">'
+        + '<button onclick="window.pzWearNy()" style="background:#0f766e;color:#fff;border:none;border-radius:9px;padding:8px 12px;font-size:12.5px;font-weight:700;cursor:pointer">✨ Надеть весь костюм</button>'
+        + '</div>';
+    } else {
+      right += '<div style="margin-top:9px"><button onclick="window.pzClaimNy()" style="background:linear-gradient(90deg,#dc2626,#b91c1c);color:#fff;border:none;border-radius:10px;padding:10px 16px;font-size:13.5px;font-weight:800;cursor:pointer;box-shadow:0 3px 10px rgba(220,38,38,.3)">🎁 Забрать бесплатно (на 3 дня)</button></div>';
+    }
+    return '<div style="background:linear-gradient(180deg,#f0fdf4,#ecfeff);border:2px solid #34d399;border-radius:14px;padding:11px;margin-bottom:12px">'
+      + '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">'
+      + '<div style="width:104px;flex:0 0 104px;background:#fff;border-radius:12px;padding:3px">' + prev + '</div>'
+      + '<div style="flex:1;min-width:210px">'
+      + '<div style="font-weight:900;font-size:15px;color:#0f766e">🎄 Новогодний костюм · ПОДАРОК</div>'
+      + right + '</div></div></div>';
+  }
+
+  window.pzClaimNy = async () => {
+    try {
+      await pzPost('/persona-buy', {gift: 'ny'});
+      pzPreview = {};
+      pzNotice = 'Новогодний костюм твой на 3 дня! Уже надет — срок обратного отсчёта на карточке 🎄';
+      pzNoticeErr = false;
+      await load();
+      pzRender();
+    } catch (e) {
+      pzNotice = e.message; pzNoticeErr = true; pzRender();
+    }
+  };
+
+  window.pzWearNy = async () => {
+    try {
+      await pzPost('/persona-equip', {set_ny: true});
+      pzPreview = {};
+      pzNotice = 'Новогодний образ надет целиком 🎄';
+      pzNoticeErr = false;
+      await load();
+      pzRender();
+    } catch (e) {
+      pzNotice = e.message; pzNoticeErr = true; pzRender();
+    }
+  };
+
   function pzRenderWardrobeShop(tab) {
     const me = pzMeMarker();
     if (!me || !me.persona || !me.persona.look) {
@@ -4573,7 +4734,7 @@
       + pzChip('Все', pzFilter === 'all', "window.pzSetFilter('all')")
       + PZ_SLOTS.map(s => pzChip(s[1], pzFilter === s[0], "window.pzSetFilter('" + s[0] + "')")).join('') + '</div>';
 
-    let cards = '';
+    let cards = pzNyCardHtml(me);
     for (const s of PZ_SETS) {
       const itemsToShow = PZ_SLOTS.filter(([sl]) => pzFilter === 'all' || pzFilter === sl);
       const missIds = PZ_SLOTS.map(([sl]) => s.id + '_' + sl).filter(i => !owned.includes(i));
