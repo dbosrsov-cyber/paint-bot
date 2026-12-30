@@ -4621,26 +4621,36 @@
   }
 
   function pzNyCardHtml(me) {
-    const owned = (me.persona && me.persona.owned) || [];
+    const p = me.persona || {};
+    const owned = p.owned || [];
     const nyOwned = owned.filter(i => String(i).startsWith('ny_')).length;
     const active = nyOwned >= 8;
-    const until = (me.persona && me.persona.ny_until) || 0;
+    const claims = p.ny_claims || 0;
+    if (!active && claims >= 2) return '';   // обе выдачи (2 × 3 дня) отыграны — карточка исчезает из лавки навсегда
+    const until = p.ny_until || 0;
     const leftSec = until - Date.now() / 1000;
     const nw = {};
     PZ_SLOTS.forEach(([sl]) => { nw[sl] = 'ny_' + sl; });
-    const prev = personaSVG(me.persona.look, nw, {});
-    const itemsTxt = PZ_SLOTS.map(([sl]) => pzItemName('ny_' + sl, me.persona.look.gender)).join(' · ');
+    const prev = personaSVG(p.look, nw, {});
+    const itemsTxt = PZ_SLOTS.map(([sl]) => pzItemName('ny_' + sl, p.look.gender)).join(' · ');
     let right = '<div style="font-size:12px;color:#475569;margin-top:4px">' + escapeHtml(itemsTxt) + '</div>'
-      + '<div style="font-size:12px;margin-top:7px;color:#166534;font-weight:700">💰 Стоимость: 0 — бесплатно! ⏳ Срок жизни: 3 дня с момента получения, потом костюм исчезает из гардероба.</div>';
+      + '<div style="font-size:12px;margin-top:7px;color:#166534;font-weight:700">💰 Стоимость: 0 — бесплатно! ⏳ Всего можно получить не более 2 раз по 3 дня (' + claims + '/2 использовано). Потом подарок исчезнет из игры навсегда.</div>';
     if (active) {
       right += '<div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:#f0fdf4;border:1px solid #86efac;font-size:12.5px;color:#166534">'
-        + '✔ <b>Костюм у тебя!</b> Исчезнет через <b>' + pzNyFmtLeft(leftSec) + '</b></div>'
-        + '<div style="margin-top:7px;display:flex;gap:7px;flex-wrap:wrap">'
+        + '✔ <b>Костюм у тебя!</b> Исчезнет через <b>' + pzNyFmtLeft(leftSec) + '</b></div>';
+      right += claims >= 2
+        ? '<div style="margin-top:6px;font-size:12px;color:#b91c1c;font-weight:700">⚠️ Это последний (2-й) срок: после его конца костюм исчезнет навсегда и больше не появится.</div>'
+        : '<div style="margin-top:6px;font-size:12px;color:#475569">Когда срок выйдет, его можно будет забрать ещё <b>один последний раз</b> — на новые 3 дня.</div>';
+      right += '<div style="margin-top:7px;display:flex;gap:7px;flex-wrap:wrap">'
         + '<button onclick="window.pzWearNy()" style="background:#0f766e;color:#fff;border:none;border-radius:9px;padding:8px 12px;font-size:12.5px;font-weight:700;cursor:pointer">✨ Надеть весь костюм</button>'
         + '</div>';
     } else {
-      right += '<div style="font-size:12px;color:#166534;font-weight:700;margin-top:6px">🎄 Можно забрать каждому, кто создал персонажа — владение рынком НЕ нужно!</div>'
-        + '<div style="margin-top:9px"><button onclick="window.pzClaimNy()" style="background:linear-gradient(90deg,#dc2626,#b91c1c);color:#fff;border:none;border-radius:10px;padding:10px 16px;font-size:13.5px;font-weight:800;cursor:pointer;box-shadow:0 3px 10px rgba(220,38,38,.3)">🎁 Забрать бесплатно (на 3 дня)</button></div>';
+      right += '<div style="font-size:12px;color:#166534;font-weight:700;margin-top:6px">🎄 Можно забрать каждому, кто создал персонажа — владение рынком НЕ нужно!</div>';
+      if (claims >= 1) {
+        right += '<div style="margin-top:6px;font-size:12.5px;color:#b91c1c;font-weight:800">🔥 Это 2-я и ПОСЛЕДНЯЯ выдача: после 3 дней костюм исчезнет из игры окончательно.</div>';
+      }
+      right += '<div style="margin-top:9px"><button onclick="window.pzClaimNy()" style="background:linear-gradient(90deg,#dc2626,#b91c1c);color:#fff;border:none;border-radius:10px;padding:10px 16px;font-size:13.5px;font-weight:800;cursor:pointer;box-shadow:0 3px 10px rgba(220,38,38,.3)">'
+        + (claims >= 1 ? '🎁 Забрать во 2-й (последний) раз бесплатно' : '🎁 Забрать бесплатно (на 3 дня)') + '</button></div>';
     }
     return '<div style="background:linear-gradient(180deg,#f0fdf4,#ecfeff);border:2px solid #34d399;border-radius:14px;padding:11px;margin-bottom:12px">'
       + '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">'
