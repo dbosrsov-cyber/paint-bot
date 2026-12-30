@@ -2396,29 +2396,45 @@ PERSONA_FILE = "geo_persona.json"
 persona_state = {}   # {GEO2_CHAT_ID: {mkey: {"look": {...}, "owned": [...], "wearing": {slot: item_id}}}}
 
 PERSONA_SLOTS = ("hat", "face", "torso", "hands", "legs", "feet", "cape", "talisman")
-# Цены перемешаны по ресурсам (дерево / ЗП / измиры) — мотивация собирать все три.
-# Сумма полного сета по каждой валюте: дерево 72–75, ЗП 42–47, измиры 9–10.
+# Цена КАЖДОЙ вещи — сразу в ТРЁХ ресурсах (дерево + ЗП + измиры):
+# нельзя обойти добычу измиров, собирая «дешёвые» части из разных сетов.
+# Сумма сета без скидки: pir 68🪵 30☄️ 13💎, biz 60🪵 38☄️ 13💎, sam 58🪵 29☄️ 16💎.
 PERSONA_SETS = {
-    "pir": {"name": "Пират", "icon": "🏴‍☠️",
-            "prices": {"hat": 30, "face": 4, "torso": 20, "hands": 20,
-                       "legs": 5, "feet": 15, "cape": 25, "talisman": 12},
-            "currencies": {"hat": "wood", "face": "diamonds", "torso": "zp", "hands": "wood",
-                           "legs": "diamonds", "feet": "zp", "cape": "wood", "talisman": "zp"}},
-    "biz": {"name": "Бизнесмен", "icon": "💼",
-            "prices": {"hat": 12, "face": 20, "torso": 6, "hands": 12,
-                       "legs": 4, "feet": 30, "cape": 18, "talisman": 25},
-            "currencies": {"hat": "zp", "face": "wood", "torso": "diamonds", "hands": "zp",
-                           "legs": "diamonds", "feet": "wood", "cape": "zp", "talisman": "wood"}},
-    "sam": {"name": "Самурай", "icon": "⛩️",
-            "prices": {"hat": 5, "face": 22, "torso": 16, "hands": 4,
-                       "legs": 25, "feet": 12, "cape": 25, "talisman": 14},
-            "currencies": {"hat": "diamonds", "face": "wood", "torso": "zp", "hands": "diamonds",
-                           "legs": "wood", "feet": "zp", "cape": "wood", "talisman": "zp"}},
+    "pir": {"name": "Пират", "icon": "🏴‍☠️", "prices": {
+        "hat":      {"wood": 11, "zp": 4, "diamonds": 2},
+        "face":     {"wood": 6,  "zp": 3, "diamonds": 1},
+        "torso":    {"wood": 12, "zp": 5, "diamonds": 3},
+        "hands":    {"wood": 7,  "zp": 3, "diamonds": 1},
+        "legs":     {"wood": 9,  "zp": 4, "diamonds": 2},
+        "feet":     {"wood": 8,  "zp": 4, "diamonds": 1},
+        "cape":     {"wood": 10, "zp": 4, "diamonds": 2},
+        "talisman": {"wood": 5,  "zp": 3, "diamonds": 1},
+    }},
+    "biz": {"name": "Бизнесмен", "icon": "💼", "prices": {
+        "hat":      {"wood": 9,  "zp": 5, "diamonds": 2},
+        "face":     {"wood": 5,  "zp": 4, "diamonds": 1},
+        "torso":    {"wood": 10, "zp": 7, "diamonds": 3},
+        "hands":    {"wood": 6,  "zp": 4, "diamonds": 1},
+        "legs":     {"wood": 8,  "zp": 5, "diamonds": 2},
+        "feet":     {"wood": 8,  "zp": 4, "diamonds": 1},
+        "cape":     {"wood": 9,  "zp": 5, "diamonds": 2},
+        "talisman": {"wood": 5,  "zp": 4, "diamonds": 1},
+    }},
+    "sam": {"name": "Самурай", "icon": "⛩️", "prices": {
+        "hat":      {"wood": 8,  "zp": 4, "diamonds": 2},
+        "face":     {"wood": 5,  "zp": 3, "diamonds": 2},
+        "torso":    {"wood": 10, "zp": 5, "diamonds": 3},
+        "hands":    {"wood": 6,  "zp": 3, "diamonds": 1},
+        "legs":     {"wood": 8,  "zp": 4, "diamonds": 2},
+        "feet":     {"wood": 7,  "zp": 3, "diamonds": 2},
+        "cape":     {"wood": 9,  "zp": 4, "diamonds": 2},
+        "talisman": {"wood": 5,  "zp": 3, "diamonds": 2},
+    }},
 }
 PERSONA_ITEMS = {}
 for _ps, _pd in PERSONA_SETS.items():
     for _sl, _pr in _pd["prices"].items():
-        PERSONA_ITEMS[f"{_ps}_{_sl}"] = (_ps, _sl, _pr, _pd["currencies"][_sl])
+        PERSONA_ITEMS[f"{_ps}_{_sl}"] = (_ps, _sl, dict(_pr))
 
 # Бонусы за ПОЛНЫЙ надетый комплект (8/8 слотов, сеты любые) — только Песочница
 PERSONA_FULL_BONUS_DMG = 2          # +2 HP к залпу по Левиафану (8 -> 10)
@@ -2441,6 +2457,7 @@ def persona_full_set_bonus(chat_id: int, mkey: str) -> bool:
         if not info or info[1] != sl or iid not in owned:
             return False
     return True
+
 
 PERSONA_LOOK_BOUNDS = {"build": 3, "skin": 6, "face": 6, "hair": 8, "hairColor": 10}
 
@@ -4372,7 +4389,7 @@ GEO2_HTML_PAGE = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__))
 
 # ---------- Страница «География чата» (Leaflet + OpenStreetMap) ----------
 
-BUILD_TAG = "2026-12-30-1615"  # менять при каждом деплое — диагностика, что на Render свежий код
+BUILD_TAG = "2026-12-30-1625"  # менять при каждом деплое — диагностика, что на Render свежий код
 
 GEO_HTML_PAGE = """<!DOCTYPE html>
 <!-- build:2026-11-02-1519 -->
@@ -8084,8 +8101,9 @@ class AppHandler(BaseHTTPRequestHandler):
             full_set_disc = bool(set_id) and len(to_buy_ids) == 8
             cost = {"wood": 0, "zp": 0, "diamonds": 0}
             for iid in to_buy_ids:
-                _c, _pr = PERSONA_ITEMS[iid][3], PERSONA_ITEMS[iid][2]
-                cost[_c] += _pr
+                _pr = PERSONA_ITEMS[iid][2]
+                for _c in cost:
+                    cost[_c] += int(_pr.get(_c, 0))
             if full_set_disc:
                 for _c in cost:
                     cost[_c] = int(round(cost[_c] * 0.8)) if cost[_c] else 0
